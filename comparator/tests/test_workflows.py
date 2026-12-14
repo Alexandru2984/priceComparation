@@ -1,7 +1,7 @@
 import gzip
 import json
 import tarfile
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,6 +11,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import IntegrityError, transaction
 from django.test import TestCase
+from django.utils import timezone
 
 from comparator.management.commands.restore_pricematch import file_sha256, safe_members
 from comparator.models import (
@@ -152,8 +153,9 @@ class ShoppingAndAlertTests(TestCase):
     def test_recommends_cheapest_recent_source(self):
         supplier = Supplier.objects.create(name="Furnizor ieftin")
         product = Product.objects.create(name="Produs plan", base_unit="BUC")
-        MetroOffer.objects.create(product=product, price_gross=10, valid_from=date(2026, 8, 8))
-        invoice = Invoice.objects.create(supplier=supplier, issued_at=date(2026, 8, 8))
+        recent = timezone.localdate() - timedelta(days=7)
+        MetroOffer.objects.create(product=product, price_gross=10, valid_from=recent)
+        invoice = Invoice.objects.create(supplier=supplier, issued_at=recent)
         line = InvoiceLine.objects.create(
             invoice=invoice,
             original_name=product.name,
@@ -198,7 +200,7 @@ class ShoppingAndAlertTests(TestCase):
     def test_supplier_offer_rounds_requirement_to_whole_packages(self):
         supplier = Supplier.objects.create(name="Furnizor baxuri")
         product = Product.objects.create(name="Produs la bax", base_unit="BUC")
-        invoice = Invoice.objects.create(supplier=supplier, issued_at=date(2026, 8, 25))
+        invoice = Invoice.objects.create(supplier=supplier, issued_at=timezone.localdate() - timedelta(days=7))
         line = InvoiceLine.objects.create(
             invoice=invoice,
             original_name=product.name,

@@ -1,8 +1,9 @@
-from datetime import date
+from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.utils import timezone
 
 from comparator.models import (
     BaseUnit,
@@ -25,6 +26,7 @@ from comparator.services.invoices import prime_invoice_merchandise_totals
 
 class QueryPerformanceTests(TestCase):
     def setUp(self):
+        recent = timezone.localdate() - timedelta(days=7)
         self.supplier = Supplier.objects.create(name="Furnizor performanță")
         self.product = Product.objects.create(
             name="Produs performanță",
@@ -32,7 +34,7 @@ class QueryPerformanceTests(TestCase):
         )
         self.invoice = Invoice.objects.create(
             supplier=self.supplier,
-            issued_at=date(2026, 8, 31),
+            issued_at=recent,
         )
         self.line = InvoiceLine.objects.create(
             invoice=self.invoice,
@@ -47,14 +49,14 @@ class QueryPerformanceTests(TestCase):
             units_per_package=1,
             unit_size=1,
             price_gross=Decimal("7.00"),
-            valid_from=date(2026, 8, 31),
+            valid_from=recent,
         )
         MetroOffer.objects.create(
             product=self.product,
             units_per_package=1,
             unit_size=1,
             price_gross=Decimal("1.00"),
-            valid_from=date(2026, 8, 30),
+            valid_from=recent - timedelta(days=1),
             active=False,
         )
         SupplierOffer.objects.create(
@@ -63,7 +65,7 @@ class QueryPerformanceTests(TestCase):
             invoice_line=self.line,
             price_per_base_unit=Decimal("8.00"),
             base_unit=BaseUnit.PIECE,
-            valid_from=date(2026, 8, 31),
+            valid_from=recent,
         )
 
     def test_matching_quality_uses_one_aggregate_query(self):
