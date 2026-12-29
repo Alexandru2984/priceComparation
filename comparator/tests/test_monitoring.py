@@ -24,6 +24,7 @@ from comparator.services.monitoring import (
     backup_check,
     collect_checks,
     heartbeat,
+    load_check,
     monitoring_summary,
     notify_open_incidents,
     record_monitoring,
@@ -172,3 +173,11 @@ class MonitoringTests(TestCase):
         call_command("cleanup_pricematch", activity_days=30, confirm=True, verbosity=0)
         self.assertTrue(OperationalIncident.objects.filter(pk=opened.pk).exists())
         self.assertFalse(OperationalIncident.objects.filter(pk=resolved.pk).exists())
+
+
+    @patch("comparator.services.monitoring.os.sched_getaffinity", return_value=set(range(10)))
+    @patch("comparator.services.monitoring.os.getloadavg", return_value=(100.0, 60.0, 40.0))
+    def test_sustained_host_load_is_an_operational_error(self, get_load, affinity):
+        check = load_check()
+        self.assertEqual(check["status"], "ERROR")
+        self.assertIn("10 procesoare", check["detail"])

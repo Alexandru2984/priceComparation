@@ -32,7 +32,7 @@ Purchase totals exclude price-list documents. Product trends use matched, confir
 
 Open **Cont și sistem → Operare**. The administrator can run **Verifică acum** to collect current checks and open or resolve incidents. Scheduled checks persist incident state, first detection, latest observation, last attempted notification, successful notification, and resolution history.
 
-The document worker periodically reports its heartbeat while idle and reports the active job when processing. Monitoring also checks stalled/queued/failed document jobs, recent METRO failures and scheduled scan freshness, login attempts, denied requests, unusual export volume, disk capacity, lot discrepancies/expiry, data integrity, and MFA configuration.
+The document worker periodically reports its heartbeat while idle and reports the active job when processing. The worker service templates limit Tesseract OpenMP threads to two; the existing per-attempt timeout is retained. The host-load check warns at a five-minute load average of twice the available logical processors and reports an error at four times the available processors. Monitoring also checks stalled/queued/failed document jobs, recent METRO failures and scheduled scan freshness, login attempts, denied requests, unusual export volume, disk capacity, sustained host load, lot discrepancies/expiry, data integrity, and MFA configuration.
 
 A scheduled command is provided:
 

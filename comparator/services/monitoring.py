@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -160,6 +161,21 @@ def disk_check():
     return _check("disk", "Spațiu pe disc", status, f"{percent:.1f}% disponibil ({usage.free / 1024**3:.1f} GB).")
 
 
+
+def load_check():
+    try:
+        load_one, load_five, load_fifteen = os.getloadavg()
+        cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    except (OSError, AttributeError):
+        return _check("host_load", "Încărcare sistem", "WARN", "Încărcarea sistemului nu a putut fi verificată.")
+    ratio = load_five / max(cores, 1)
+    status = "ERROR" if ratio >= 4 else "WARN" if ratio >= 2 else "OK"
+    return _check(
+        "host_load", "Încărcare sistem", status,
+        f"Load average 1/5/15 min: {load_one:.1f} / {load_five:.1f} / {load_fifteen:.1f}; {cores} procesoare disponibile.",
+    )
+
+
 def _stock_check():
     with_lots = InventoryItem.objects.filter(pk__in=InventoryLot.objects.values("inventory_item_id"))
     rows = inventory_intelligence(inventory_with_balance(with_lots))
@@ -178,7 +194,7 @@ def collect_checks(now=None):
     integrity_status = "ERROR" if integrity["error_count"] else "WARN" if integrity["warning_count"] else "OK"
     return [
         _worker_check(now), _document_check(now), _metro_check(now), *_access_checks(now),
-        backup_check(now), disk_check(), _stock_check(),
+        backup_check(now), disk_check(), load_check(), _stock_check(),
         _check("integrity", "Integritate date", integrity_status,
                f"{integrity['error_count']} erori și {integrity['warning_count']} avertismente."),
         _check("mfa", "Autentificare în doi pași", "WARN" if settings.PRODUCTION and not settings.MFA_REQUIRED else "OK",
