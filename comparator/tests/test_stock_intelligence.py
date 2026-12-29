@@ -1,10 +1,13 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from decimal import Decimal
 from io import BytesIO
+from threading import Barrier
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.test import TestCase
+from django.db import connections
+from django.test import TestCase, TransactionTestCase, skipUnlessDBFeature
 from django.utils import timezone
 from openpyxl import load_workbook
 
@@ -111,3 +114,28 @@ class StockIntelligenceTests(TestCase):
         self.assertEqual(workbook["Inventar"]["P2"].value, 4)
         self.assertEqual(workbook["Inventar"]["Q2"].value, 2)
         workbook.close()
+
+
+class ConcurrentLotAllocationTests(TransactionTestCase):
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_concurrent_allocations_cannot_overcommit_existing_stock(self):
+        item = InventoryItem.objects.create(product=Product.objects.create(name="Lot concurent", base_unit="BUC"))
+        record_stock_movement(item, delta=Decimal("10"), reason=StockMovement.Reason.OPENING, note="")
+        start = Barrier(2)
+
+        def allocate(code):
+            try:
+                local_item = InventoryItem.objects.get(pk=item.pk)
+                start.wait(timeout=10)
+                allocate_inventory_lot(local_item, code=code, expires_on=timezone.localdate(), quantity=Decimal("7"))
+                return True
+            except ValidationError:
+                return False
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            results = list(workers.map(allocate, ["A", "B"]))
+        self.assertEqual(sorted(results), [False, True])
+        self.assertEqual(InventoryLot.objects.filter(inventory_item=item).count(), 1)
+        self.assertEqual(item.current_quantity, Decimal("10"))
