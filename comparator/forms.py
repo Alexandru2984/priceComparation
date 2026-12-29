@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django import forms
 
 from .models import (
@@ -411,6 +413,24 @@ class PriceAlertForm(forms.ModelForm):
     class Meta:
         model = PriceAlert
         fields = ["product", "target_price", "note", "active"]
+
+
+class PurchaseQuoteForm(forms.Form):
+    quantity = forms.DecimalField(
+        label="Cantitate necesară", min_value=Decimal("0.001"), max_value=Decimal("1000000"),
+        max_digits=10, decimal_places=3,
+        widget=forms.NumberInput(attrs={"inputmode": "decimal", "step": "0.001"}),
+    )
+
+
+class QuoteToListForm(PurchaseQuoteForm):
+    shopping_list = forms.ModelChoiceField(label="Listă de cumpărături", queryset=ShoppingList.objects.none())
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["quantity"].widget = forms.HiddenInput(attrs={"id": "id_quote_list_quantity"})
+        open_ids = list(ShoppingList.objects.filter(archived=False).values_list("pk", flat=True)[:30])
+        self.fields["shopping_list"].queryset = ShoppingList.objects.filter(pk__in=open_ids, archived=False)
 
 
 class ShoppingListForm(forms.ModelForm):

@@ -7,12 +7,13 @@ from django.db.models import Q
 from django.http import Http404, HttpResponse, HttpResponseNotAllowed, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 
-from .forms import PriceAlertForm, ProductForm
-from .models import InventoryItem, InvoiceLine, MetroOffer, PriceAlert, Product, ProductCode
+from .forms import PriceAlertForm, ProductForm, PurchaseQuoteForm, QuoteToListForm
+from .models import InventoryItem, InvoiceLine, MetroOffer, PriceAlert, Product, ProductCode, ShoppingListItem
 from .services.barcodes import assign_ean, is_valid_gtin, normalize_barcode
 from .services.exports import build_catalog_csv, build_catalog_xlsx
 from .services.insights import (
     current_metro_offers_prefetch,
+    current_source_options,
     product_history,
     profitability_analysis,
 )
@@ -133,6 +134,34 @@ def product_detail(request, pk):
         Product.objects.prefetch_related("metro_offers__volume_tiers", "supplier_offers"),
         pk=pk,
     )
+    if request.method not in {"GET", "POST"}:
+        return HttpResponseNotAllowed(["GET", "POST"])
+    quote_form = PurchaseQuoteForm(
+        request.POST if request.method == "POST" else {"quantity": request.GET.get("quantity", "1")}
+    )
+    options = []
+    quantity = None
+    if quote_form.is_valid():
+        quantity = quote_form.cleaned_data["quantity"]
+        options = current_source_options(product, quantity)
+    add_form = QuoteToListForm(
+        request.POST if request.method == "POST" else None,
+        initial={"quantity": quantity},
+    )
+    if request.method == "POST":
+        if not product.active:
+            raise PermissionDenied("Produsul este inactiv.")
+        if add_form.is_valid():
+            shopping_list = add_form.cleaned_data["shopping_list"]
+            _, created = ShoppingListItem.objects.get_or_create(
+                shopping_list=shopping_list, product=product,
+                defaults={"quantity": add_form.cleaned_data["quantity"]},
+            )
+            if created:
+                messages.success(request, "Produsul a fost adăugat în lista de cumpărături.")
+            else:
+                messages.info(request, "Produsul există deja în listă. Poți actualiza cantitatea acolo.")
+            return redirect("comparator:shopping_list_detail", pk=shopping_list.pk)
     history, minimum, maximum = product_history(product)
     inventory = inventory_with_balance(InventoryItem.objects.filter(product=product)).first()
     profitability = profitability_analysis(inventory) if inventory else None
@@ -141,6 +170,12 @@ def product_detail(request, pk):
         "comparator/product_detail.html",
         {
             "product": product,
+            "quote_form": quote_form,
+            "quote_options": options,
+            "quote_best": options[0] if options else None,
+            "quote_saving": options[-1]["total"] - options[0]["total"] if len(options) > 1 else None,
+            "quote_add_form": add_form,
+            "quote_quantity": quantity,
             "history": history,
             "minimum": minimum,
             "maximum": maximum,

@@ -5,6 +5,7 @@ from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Q, Sum
 from django.db.models.functions import Lower
+from django.utils import timezone
 
 from .catalog import CATEGORY_CHOICES
 from .validators import validate_document_upload
@@ -186,12 +187,13 @@ class Product(models.Model):
         suffix = f" · {self.brand}" if self.brand else ""
         return f"{self.name}{suffix} ({self.base_unit})"
 
-    def current_metro_offer(self, base_quantity=None):
+    def current_metro_offer(self, base_quantity=None, *, minimize_total=False):
+        today = timezone.localdate()
         prefetched = getattr(self, "_prefetched_objects_cache", {}).get("metro_offers")
         if prefetched is None:
-            offers = list(self.metro_offers.filter(active=True))
+            offers = list(self.metro_offers.filter(active=True, valid_from__lte=today))
         else:
-            offers = [offer for offer in prefetched if offer.active]
+            offers = [offer for offer in prefetched if offer.active and offer.valid_from <= today]
         if not offers:
             return None
         preferred_store = settings.PREFERRED_METRO_STORE.strip()
@@ -200,14 +202,16 @@ class Product(models.Model):
             if preferred_offers:
                 offers = preferred_offers
         latest_date = max(offer.valid_from for offer in offers)
-        return min(
-            (offer for offer in offers if offer.valid_from == latest_date),
-            key=lambda offer: (
-                offer.price_per_base_unit_for_quantity(base_quantity)
-                if base_quantity is not None
-                else offer.price_per_base_unit
-            ),
-        )
+
+        def price(offer):
+            if base_quantity is None:
+                return offer.price_per_base_unit
+            if minimize_total:
+                packages = offer.package_count_for_quantity(base_quantity)
+                return packages * offer.price_for_packages(packages)
+            return offer.price_per_base_unit_for_quantity(base_quantity)
+
+        return min((offer for offer in offers if offer.valid_from == latest_date), key=price)
 
 
 class ProductCode(models.Model):

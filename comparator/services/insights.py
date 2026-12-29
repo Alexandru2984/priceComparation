@@ -7,15 +7,16 @@ from django.core.cache import cache
 from django.db.models import Avg, Count, Max, Prefetch, Q
 from django.utils import timezone
 
-from comparator.models import InvoiceLine, MetroOffer, Product, SupplierOffer
+from comparator.models import Invoice, InvoiceLine, MetroOffer, Product, SupplierOffer
 
+from .invoices import prime_invoice_merchandise_totals
 from .matching import normalize_name
 
 
 def current_metro_offers_prefetch(lookup="metro_offers"):
     return Prefetch(
         lookup,
-        queryset=MetroOffer.objects.filter(active=True).prefetch_related("volume_tiers"),
+        queryset=MetroOffer.objects.filter(active=True, valid_from__lte=timezone.localdate()).prefetch_related("volume_tiers"),
     )
 
 
@@ -26,7 +27,7 @@ def source_option_prefetches(prefix=""):
         Prefetch(
             f"{prefix}supplier_offers",
             queryset=(
-                SupplierOffer.objects.filter(valid_from__gte=cutoff)
+                SupplierOffer.objects.filter(valid_from__range=(cutoff, timezone.localdate()))
                 .select_related("supplier", "invoice_line")
                 .order_by("supplier_id", "-valid_from", "price_per_base_unit")
             ),
@@ -45,7 +46,7 @@ def _catalog_cache_key(prefix):
 
 def current_source_options(product, quantity=None):
     options = []
-    metro = product.current_metro_offer(quantity)
+    metro = product.current_metro_offer(quantity, minimize_total=quantity is not None)
     if metro:
         package_count = metro.package_count_for_quantity(quantity)
         package_price = metro.price_for_packages(package_count)
@@ -55,6 +56,8 @@ def current_source_options(product, quantity=None):
                 "source": metro.source,
                 "price": package_price / metro.total_base_quantity,
                 "package_count": package_count,
+                "package_quantity": metro.total_base_quantity,
+                "package_price": package_price,
                 "volume_applied": package_price != metro.price_gross,
                 "total": package_count * package_price if quantity is not None else None,
                 "valid_from": metro.valid_from,
@@ -66,7 +69,7 @@ def current_source_options(product, quantity=None):
         cutoff = timezone.localdate() - timedelta(days=settings.SUPPLIER_PRICE_MAX_AGE_DAYS)
         offers = (
             product.supplier_offers.select_related("supplier", "invoice_line")
-            .filter(valid_from__gte=cutoff)
+            .filter(valid_from__range=(cutoff, timezone.localdate()))
             .order_by("supplier_id", "-valid_from", "price_per_base_unit")
         )
     seen = set()
@@ -103,6 +106,25 @@ def current_source_options(product, quantity=None):
             -item["valid_from"].toordinal(),
         ),
     )
+
+
+
+def purchase_comparisons(start_date, end_date):
+    lines = (
+        InvoiceLine.objects.filter(invoice__issued_at__range=(start_date, end_date))
+        .exclude(invoice__document_type=Invoice.DocumentType.PRICE_LIST)
+        .select_related("invoice", "invoice__supplier", "matched_product")
+        .prefetch_related(current_metro_offers_prefetch("matched_product__metro_offers"))
+    )
+    lines = prime_invoice_merchandise_totals(lines)
+    rows = []
+    for line in lines:
+        if line.needs_review or not line.matched_product_id:
+            continue
+        result = line.comparison()
+        if result:
+            rows.append((line, result))
+    return rows, len(lines)
 
 
 def shopping_recommendation(item):

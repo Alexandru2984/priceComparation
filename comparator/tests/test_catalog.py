@@ -1,16 +1,27 @@
 import io
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.test import TestCase
+from django.utils import timezone
 from openpyxl import load_workbook
 
 from comparator.catalog import infer_category
-from comparator.models import MetroOffer, MetroOfferTier, MetroScrapedProduct, MetroScrapeJob, Product, ProductCode
+from comparator.models import (
+    MetroOffer,
+    MetroOfferTier,
+    MetroScrapedProduct,
+    MetroScrapeJob,
+    Product,
+    ProductCode,
+    ShoppingList,
+    ShoppingListItem,
+)
 from comparator.services.barcodes import assign_ean, is_valid_gtin
+from comparator.services.insights import current_source_options
 
 
 class CategoryTests(TestCase):
@@ -136,3 +147,44 @@ class BarcodeIntegrityTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(Product.objects.filter(name="Produs nou").exists())
         self.assertEqual(ProductCode.objects.get(code="4006381333931").product, owner)
+
+
+class PurchaseQuoteTests(TestCase):
+    def test_quote_uses_cheapest_whole_packages_and_ignores_future_prices(self):
+        product = Product.objects.create(name="Apă bax", base_unit="L")
+        today = timezone.localdate()
+        MetroOffer.objects.create(product=product, unit_size=10, price_gross=12, valid_from=today)
+        MetroOffer.objects.create(product=product, unit_size=1, price_gross=2, valid_from=today)
+        MetroOffer.objects.create(product=product, unit_size=1, price_gross=1, valid_from=today + timedelta(days=1))
+        quote = current_source_options(product, Decimal("3"))[0]
+        self.assertEqual(quote["total"], Decimal("6"))
+        self.assertEqual(quote["package_count"], 3)
+        self.assertEqual(product.current_metro_offer().price_gross, Decimal("12"))
+
+    def test_staff_can_quote_and_add_quantity_to_open_shopping_list(self):
+        self.client.force_login(get_user_model().objects.create_user("quote-operator", is_staff=True))
+        product = Product.objects.create(name="Produs ofertă", base_unit="L")
+        MetroOffer.objects.create(product=product, unit_size=2, price_gross=4, valid_from=timezone.localdate())
+        shopping_list = ShoppingList.objects.create(name="Listă nouă")
+        response = self.client.get(f"/app/catalog/{product.pk}/?quantity=5")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["quote_best"]["total"], Decimal("12"))
+        response = self.client.post(f"/app/catalog/{product.pk}/", {
+            "quantity": "5", "shopping_list": shopping_list.pk,
+        })
+        self.assertRedirects(response, f"/app/cumparaturi/{shopping_list.pk}/")
+        self.assertEqual(ShoppingListItem.objects.get().quantity, Decimal("5"))
+        self.client.post(f"/app/catalog/{product.pk}/", {"quantity": "7", "shopping_list": shopping_list.pk})
+        self.assertEqual(ShoppingListItem.objects.get().quantity, Decimal("5"))
+
+    def test_quote_rejects_bad_quantity_and_archived_list(self):
+        self.client.force_login(get_user_model().objects.create_user("quote-staff", is_staff=True))
+        product = Product.objects.create(name="Produs ofertă", base_unit="BUC")
+        shopping_list = ShoppingList.objects.create(name="Arhivată", archived=True)
+        response = self.client.get(f"/app/catalog/{product.pk}/?quantity=-1")
+        self.assertTrue(response.context["quote_form"].errors)
+        response = self.client.post(f"/app/catalog/{product.pk}/", {
+            "quantity": "1", "shopping_list": shopping_list.pk,
+        })
+        self.assertTrue(response.context["quote_add_form"].errors)
+        self.assertFalse(ShoppingListItem.objects.exists())

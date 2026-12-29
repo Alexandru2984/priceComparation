@@ -7,10 +7,10 @@ from django.utils import timezone
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 
-from comparator.models import InventoryItem, Invoice, InvoiceLine, MetroPriceAnomaly, StockMovement
+from comparator.models import InventoryItem, Invoice, MetroPriceAnomaly, StockMovement
 
 from .exports import _safe_cell
-from .insights import current_source_options, profitability_summary
+from .insights import current_source_options, profitability_summary, purchase_comparisons
 from .inventory import inventory_with_balance
 
 
@@ -21,19 +21,9 @@ def build_weekly_report(end_date=None):
         Invoice.objects.select_related("supplier")
         .prefetch_related("lines")
         .filter(issued_at__range=(start_date, end_date))
+        .exclude(document_type=Invoice.DocumentType.PRICE_LIST)
     )
-    confirmed_lines = InvoiceLine.objects.select_related(
-        "invoice", "invoice__supplier", "matched_product"
-    ).prefetch_related("matched_product__metro_offers__volume_tiers").filter(
-        invoice__issued_at__range=(start_date, end_date),
-        needs_review=False,
-        matched_product__isnull=False,
-    )
-    comparison_rows = []
-    for line in confirmed_lines:
-        comparison = line.comparison()
-        if comparison:
-            comparison_rows.append((line, comparison))
+    comparison_rows, _ = purchase_comparisons(start_date, end_date)
 
     inventory = list(inventory_with_balance(InventoryItem.objects.filter(active=True)))
     low_stock = []
