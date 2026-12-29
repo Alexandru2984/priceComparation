@@ -1,9 +1,27 @@
+import logging
+
+from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError
 
 from comparator.auth import enforce_mfa
 from comparator.models import ActivityLog
 from pricecompare.security import get_client_ip_address
+
+
+logger = logging.getLogger(__name__)
+
+
+class TrustedProxyMiddleware:
+    """Discard forwarded transport headers from untrusted network peers."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if not settings.TRUST_REVERSE_PROXY or request.META.get("REMOTE_ADDR") not in settings.TRUSTED_REVERSE_PROXY_IPS:
+            request.META.pop("HTTP_X_FORWARDED_PROTO", None)
+        return self.get_response(request)
 
 
 class AdminMFAEnforcementMiddleware:
@@ -13,7 +31,9 @@ class AdminMFAEnforcementMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
-        if request.path.startswith("/admin/"):
+        if settings.MFA_REQUIRED and request.path_info == "/account/two_factor/disable/":
+            raise PermissionDenied("Autentificarea în doi pași este obligatorie.")
+        if request.path_info.startswith("/admin/"):
             if request.user.is_authenticated and request.user.is_staff and not request.user.is_superuser:
                 raise PermissionDenied("Django Admin este rezervat administratorilor PriceMatch.")
             mfa_response = enforce_mfa(request)
@@ -26,7 +46,10 @@ class ActivityAuditMiddleware:
     """Record mutating private requests without storing form data or document contents."""
 
     MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
-    AUDITED_READ_VIEWS = {"comparator:data_export_download"}
+    AUDITED_READ_VIEWS = {
+        "comparator:data_export_download", "comparator:invoice_file_download",
+        "comparator:document_page_download", "comparator:catalog_export", "comparator:weekly_report_export",
+    }
 
     def __init__(self, get_response):
         self.get_response = get_response
@@ -60,7 +83,7 @@ class ActivityAuditMiddleware:
                     ip_address=get_client_ip_address(request),
                 )
             except (DatabaseError, ValueError):
-                pass
+                logger.warning("Unable to record private request audit event", exc_info=False)
         return response
 
 
@@ -82,7 +105,7 @@ class SecurityHeadersMiddleware:
         response.setdefault(
             "Permissions-Policy", f"camera={camera}, microphone=(), geolocation=(), payment=()"
         )
-        if request.path.startswith(("/app/", "/admin/", "/account/")):
+        if request.path_info.startswith(("/app/", "/admin/", "/account/")) or request.path_info == "/":
             # Keep authentication and private HTML unchanged between Django and the browser.
             # In particular, this prevents edge-side script injection on sensitive pages.
             response["Cache-Control"] = "private, no-store, no-transform"
