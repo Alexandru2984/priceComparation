@@ -1,5 +1,6 @@
+import json
 from decimal import Decimal
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 from django.test import SimpleTestCase, override_settings
 
@@ -63,9 +64,9 @@ class MetroApiTests(SimpleTestCase):
 
     @override_settings(PREFERRED_METRO_STORE="METRO PUNCT TARGOVISTE")
     def test_store_query_resolves_targoviste_point(self):
-        response = Mock()
-        response.raise_for_status.return_value = None
-        response.json.return_value = {
+        response = MagicMock(status_code=200)
+        response.__enter__.return_value = response
+        payload = {
             "storeInformationMap": {
                 "00056": {
                     "city": "Târgoviște",
@@ -73,12 +74,14 @@ class MetroApiTests(SimpleTestCase):
                 }
             }
         }
+        response.iter_content.return_value = [json.dumps(payload).encode()]
         session = Mock()
         session.get.return_value = response
 
         store = resolve_metro_api_store("Targoviste", session=session)
 
         self.assertEqual(store, MetroApiStore("00056", "METRO PUNCT TARGOVISTE"))
+        self.assertFalse(session.get.call_args.kwargs["allow_redirects"])
 
     def test_api_details_include_gross_price_package_and_volume_tiers(self):
         price_info = {

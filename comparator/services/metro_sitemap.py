@@ -47,12 +47,18 @@ def _locations(xml_content):
 
 
 def _is_allowed_metro_url(url, path_prefix):
-    parsed = urlparse(url)
-    return (
-        parsed.scheme == "https"
-        and parsed.hostname == METRO_HOST
-        and parsed.path.startswith(path_prefix)
-    )
+    try:
+        parsed = urlparse(url)
+        return (
+            parsed.scheme == "https"
+            and parsed.hostname == METRO_HOST
+            and parsed.port in {None, 443}
+            and parsed.username is None
+            and parsed.password is None
+            and parsed.path.startswith(path_prefix)
+        )
+    except ValueError:
+        return False
 
 
 def parse_product_url(url):
@@ -84,9 +90,16 @@ def fetch_metro_sitemap_products(session=None):
 
     def fetch(url):
         try:
-            response = client.get(url, headers=headers, timeout=(10, 60))
-            response.raise_for_status()
-            return response.content
+            with client.get(url, headers=headers, timeout=(10, 60), stream=True, allow_redirects=False) as response:
+                response.raise_for_status()
+                if not 200 <= response.status_code < 300:
+                    raise MetroSitemapError("Sitemapul METRO a returnat o redirecționare neașteptată.")
+                data = bytearray()
+                for chunk in response.iter_content(chunk_size=64 * 1024):
+                    data.extend(chunk)
+                    if len(data) > MAX_SITEMAP_BYTES:
+                        raise MetroSitemapError("Fișierul sitemap METRO depășește limita de siguranță.")
+                return bytes(data)
         except requests.RequestException as exc:
             raise MetroSitemapError("Sitemapul METRO nu a putut fi descărcat.") from exc
 
@@ -96,6 +109,9 @@ def fetch_metro_sitemap_products(session=None):
         for url in part_urls
         if _is_allowed_metro_url(url, "/searchdiscover/sitemap/")
     ]
+    part_urls = list(dict.fromkeys(part_urls))
+    if len(part_urls) > 100:
+        raise MetroSitemapError("Indexul METRO conține prea multe părți.")
     if not part_urls:
         raise MetroSitemapError("Indexul METRO nu conține fișiere sitemap permise.")
 
