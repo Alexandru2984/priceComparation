@@ -4,11 +4,13 @@ from datetime import datetime, time
 from decimal import Decimal
 
 import pandas as pd
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from comparator.models import InventoryItem, SalesImport, StockMovement
 
+from .inventory import record_stock_movement
 from .matching import suggest_product
 from .price_lists import _decimal, _normalize, _read_table
 
@@ -124,15 +126,20 @@ def apply_sales_import(sales_import):
         base_quantity = line.quantity * inventory.retail_unit_size
         try:
             with transaction.atomic():
-                StockMovement.objects.create(
-                    inventory_item=inventory,
-                    quantity_delta=-base_quantity,
+                record_stock_movement(
+                    inventory,
+                    delta=-base_quantity,
                     reason=StockMovement.Reason.SALE,
                     sale_line=line,
                     source_key=line.source_key,
                     note=f"Vânzare POS {line.external_reference or sales_import.original_filename}"[:240],
-                    created_by=sales_import.created_by,
+                    user=sales_import.created_by,
                 )
+        except ValidationError as exc:
+            line.error = " ".join(exc.messages)[:240]
+            line.save(update_fields=["error"])
+            pending += 1
+            continue
         except IntegrityError:
             # Un alt import/worker a aplicat aceeași vânzare între verificare și insert.
             if StockMovement.objects.filter(source_key=line.source_key).exists():

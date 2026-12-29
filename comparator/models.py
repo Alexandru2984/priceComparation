@@ -1222,6 +1222,12 @@ class InventoryItem(models.Model):
         default=0,
         validators=[MinValueValidator(Decimal("0"))],
     )
+    lead_time_days = models.PositiveSmallIntegerField(
+        "termen de aprovizionare (zile)", default=0, validators=[MaxValueValidator(365)],
+    )
+    safety_stock_days = models.PositiveSmallIntegerField(
+        "rezervă de stoc (zile)", default=0, validators=[MaxValueValidator(365)],
+    )
     shelf_life_days = models.PositiveIntegerField("valabilitate orientativă în zile", null=True, blank=True)
     retail_price_gross = models.DecimalField(
         "preț vânzare cu TVA",
@@ -1276,6 +1282,10 @@ class InventoryItem(models.Model):
         ordering = ["product__name"]
         constraints = [
             models.CheckConstraint(
+                condition=Q(lead_time_days__lte=365, safety_stock_days__lte=365),
+                name="inventory_reorder_days_valid",
+            ),
+            models.CheckConstraint(
                 condition=Q(target_quantity__gte=models.F("minimum_quantity")),
                 name="inventory_target_at_least_minimum",
             ),
@@ -1328,6 +1338,43 @@ class InventoryItem(models.Model):
 
     def __str__(self):
         return f"{self.product.name}: {self.current_quantity} {self.product.base_unit}"
+
+
+class InventoryLot(models.Model):
+    """Allocate already received stock to a known batch without duplicating the ledger."""
+
+    inventory_item = models.ForeignKey(InventoryItem, on_delete=models.CASCADE, related_name="lots")
+    code = models.CharField("cod lot", max_length=80)
+    expires_on = models.DateField("expiră la")
+    assigned_quantity = models.DecimalField(
+        "cantitate alocată", max_digits=14, decimal_places=3,
+        validators=[MinValueValidator(Decimal("0.001"))],
+    )
+    released_quantity = models.DecimalField(max_digits=14, decimal_places=3, default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    released_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["expires_on", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(assigned_quantity__gt=0, released_quantity__gte=0,
+                            released_quantity__lte=models.F("assigned_quantity")),
+                name="inventory_lot_valid_allocation",
+            ),
+        ]
+        indexes = [models.Index(fields=["inventory_item", "expires_on"], name="inventory_lot_expiry")]
+
+    @property
+    def remaining_quantity(self):
+        annotated = getattr(self, "_remaining_quantity", None)
+        if annotated is not None:
+            return annotated
+        movement_total = self.movements.aggregate(total=Sum("quantity_delta"))["total"] or Decimal("0")
+        return self.assigned_quantity - self.released_quantity + movement_total
+
+    def __str__(self):
+        return f"{self.code} · {self.expires_on:%d.%m.%Y}"
 
 
 class SalesImport(models.Model):
@@ -1413,6 +1460,10 @@ class StockMovement(models.Model):
         ADJUSTMENT = "ADJUSTMENT", "Ajustare inventar"
 
     inventory_item = models.ForeignKey(InventoryItem, on_delete=models.CASCADE, related_name="movements")
+    lot = models.ForeignKey(
+        InventoryLot, on_delete=models.PROTECT, null=True, blank=True, related_name="movements",
+        verbose_name="lot",
+    )
     quantity_delta = models.DecimalField("modificare cantitate", max_digits=14, decimal_places=3)
     reason = models.CharField(max_length=12, choices=Reason.choices)
     invoice_line = models.OneToOneField(
@@ -1444,6 +1495,10 @@ class StockMovement(models.Model):
         ordering = ["-created_at", "-id"]
         constraints = [
             models.CheckConstraint(condition=~Q(quantity_delta=0), name="stock_movement_nonzero"),
+            models.CheckConstraint(
+                condition=Q(lot__isnull=True) | Q(quantity_delta__lt=0),
+                name="stock_lot_movement_negative",
+            ),
             models.UniqueConstraint(
                 fields=["source_key"],
                 condition=~Q(source_key=""),

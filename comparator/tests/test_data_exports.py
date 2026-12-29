@@ -120,6 +120,7 @@ class CompleteDataExportTests(TestCase):
                 "Documente",
                 "Linii documente",
                 "Inventar",
+                "Loturi stoc",
                 "Mișcări stoc",
                 "Liste cumpărături",
                 "Alerte",

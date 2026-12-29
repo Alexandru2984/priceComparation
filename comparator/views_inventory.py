@@ -1,26 +1,46 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, Q
 from django.http import HttpResponseBadRequest, HttpResponseNotAllowed
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 
 from .forms import (
     InventoryItemForm,
+    InventoryLotForm,
     SalesImportLineForm,
     SalesImportUploadForm,
     ShoppingListForm,
     ShoppingListItemForm,
+    StockCountForm,
     StockMovementForm,
 )
-from .models import InventoryItem, SalesImport, SalesImportLine, ShoppingList, ShoppingListItem, StockMovement
+from .models import (
+    InventoryItem,
+    InventoryLot,
+    SalesImport,
+    SalesImportLine,
+    ShoppingList,
+    ShoppingListItem,
+    StockMovement,
+)
 from .services.insights import optimize_shopping_list, profitability_summary, source_option_prefetches
-from .services.inventory import create_replenishment_list, inventory_with_balance
+from .services.inventory import (
+    allocate_inventory_lot,
+    create_replenishment_list,
+    inventory_intelligence,
+    inventory_with_balance,
+    lots_with_balance,
+    record_stock_count,
+    record_stock_movement,
+    release_inventory_lot,
+)
 from .services.sales_imports import apply_sales_import, parse_sales_file
 
 
@@ -173,26 +193,93 @@ def inventory_index(request):
         form.save()
         messages.success(request, "Politica de stoc a fost salvată.")
         return redirect("comparator:inventory_index")
-    all_items = list(inventory_with_balance(InventoryItem.objects.filter(active=True)))
-    low_count = sum(item.is_low for item in all_items)
-    low_only = request.GET.get("low") == "1"
-    items = [item for item in all_items if item.is_low] if low_only else all_items
-    page_obj = Paginator(items, 100).get_page(request.GET.get("page"))
-    return render(
-        request,
-        "comparator/inventory_list.html",
-        {
-            "form": form,
-            "items": page_obj,
-            "page_obj": page_obj,
-            "page_query": _page_query(request),
-            "low_only": low_only,
-            "low_count": low_count,
-            "recent_movements": StockMovement.objects.select_related(
-                "inventory_item__product", "invoice_line__invoice"
-            )[:12],
-        },
-    )
+    query = request.GET.get("q", "").strip()[:100]
+    status = request.GET.get("status", "reorder" if request.GET.get("low") == "1" else "all")
+    if status not in {"all", "reorder", "expiry", "conflict"}:
+        status = "all"
+    periods = (7, 30, 90)
+    days = next((period for period in periods if request.GET.get("days") == str(period)), 30)
+    stock = InventoryItem.objects.filter(active=True)
+    if query:
+        stock = stock.filter(Q(product__name__icontains=query) | Q(product__ean__icontains=query))
+    rows = inventory_intelligence(inventory_with_balance(stock), days)
+    low_count = sum(row["needs_reorder"] for row in rows)
+    expiry_count = sum(bool(row["expired"] or row["expiring"]) for row in rows)
+    conflict_count = sum(row["allocation_conflict"] for row in rows)
+    if status == "reorder":
+        rows = [row for row in rows if row["needs_reorder"]]
+    elif status == "expiry":
+        rows = [row for row in rows if row["expired"] or row["expiring"]]
+    elif status == "conflict":
+        rows = [row for row in rows if row["allocation_conflict"]]
+    page_obj = Paginator(rows, 100).get_page(request.GET.get("page"))
+    return render(request, "comparator/inventory_list.html", {
+        "form": form, "items": page_obj, "page_obj": page_obj, "page_query": _page_query(request),
+        "status": status, "query": query, "days": days, "periods": periods,
+        "low_count": low_count, "expiry_count": expiry_count, "conflict_count": conflict_count,
+        "recent_movements": StockMovement.objects.select_related("inventory_item__product", "lot")[:12],
+    })
+
+
+def _inventory_detail(request, item, lot_form=None, count_form=None, status=200):
+    row = inventory_intelligence([item])[0]
+    lots = list(lots_with_balance(item.lots.all()))
+    today = timezone.localdate()
+    movements = item.movements.select_related("lot", "created_by", "invoice_line__invoice")
+    page_obj = Paginator(movements, 50).get_page(request.GET.get("page"))
+    return render(request, "comparator/inventory_detail.html", {
+        "item": item, "row": row, "lots": lots, "today": today,
+        "expiry_cutoff": today + timedelta(days=7), "page_obj": page_obj, "page_query": _page_query(request),
+        "lot_form": lot_form if lot_form is not None else InventoryLotForm(prefix="lot"),
+        "count_form": count_form if count_form is not None else StockCountForm(prefix="count"),
+    }, status=status)
+
+
+def inventory_item_detail(request, pk):
+    item = get_object_or_404(inventory_with_balance(InventoryItem.objects.all()), pk=pk)
+    return _inventory_detail(request, item)
+
+
+def inventory_lot_create(request, pk):
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    item = get_object_or_404(InventoryItem.objects.select_related("product"), pk=pk)
+    form = InventoryLotForm(request.POST, prefix="lot")
+    if form.is_valid():
+        values = form.cleaned_data
+        try:
+            allocate_inventory_lot(item, code=values["code"], expires_on=values["expires_on"], quantity=values["assigned_quantity"])
+        except ValidationError as exc:
+            form.add_error(None, exc)
+        else:
+            messages.success(request, "Lotul a fost alocat din stocul existent.")
+            return redirect("comparator:inventory_item_detail", pk=pk)
+    return _inventory_detail(request, item, lot_form=form, status=400)
+
+
+def inventory_lot_release(request, pk):
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    lot = get_object_or_404(InventoryLot, pk=pk)
+    if release_inventory_lot(lot):
+        messages.success(request, "Alocarea a fost eliberată. Cantitatea totală din stoc a rămas aceeași.")
+    return redirect("comparator:inventory_item_detail", pk=lot.inventory_item_id)
+
+
+def inventory_count_record(request, pk):
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    item = get_object_or_404(InventoryItem.objects.select_related("product"), pk=pk)
+    form = StockCountForm(request.POST, prefix="count")
+    if form.is_valid():
+        try:
+            movement = record_stock_count(item, user=request.user, **form.cleaned_data)
+        except ValidationError as exc:
+            form.add_error(None, exc)
+        else:
+            messages.success(request, "Inventarul a fost actualizat." if movement else "Stocul fizic corespunde evidenței.")
+            return redirect("comparator:inventory_item_detail", pk=pk)
+    return _inventory_detail(request, item, count_form=form, status=400)
 
 
 def sales_import_create(request):
@@ -289,14 +376,24 @@ def margin_analysis(request):
 
 def stock_movement_create(request, pk):
     item = get_object_or_404(InventoryItem.objects.select_related("product"), pk=pk)
-    form = StockMovementForm(request.POST or None)
-    if form.is_valid():
-        movement = form.save(commit=False)
-        movement.inventory_item = item
-        movement.created_by = request.user
-        movement.save()
-        messages.success(request, "Mișcarea de stoc a fost înregistrată.")
-        return redirect("comparator:inventory_index")
+    initial_lot = request.GET.get("lot", "")
+    form = StockMovementForm(
+        request.POST or None, inventory_item=item,
+        initial={"lot": initial_lot if initial_lot.isascii() and initial_lot.isdigit() and len(initial_lot) <= 18 else None},
+    )
+    if request.method == "POST" and form.is_valid():
+        values = form.cleaned_data
+        lot = values["lot"]
+        try:
+            record_stock_movement(
+                item, delta=values["quantity_delta"], reason=values["reason"], note=values["note"],
+                user=request.user, lot_id=lot.pk if lot else None,
+            )
+        except ValidationError as exc:
+            form.add_error(None, exc)
+        else:
+            messages.success(request, "Mișcarea de stoc a fost înregistrată.")
+            return redirect("comparator:inventory_item_detail", pk=item.pk)
     return render(
         request,
         "comparator/form.html",
@@ -307,9 +404,10 @@ def stock_movement_create(request, pk):
 def inventory_replenishment_create(request):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
-    shopping_list = create_replenishment_list()
+    days = next((period for period in (7, 30, 90) if request.POST.get("days") == str(period)), 30)
+    shopping_list = create_replenishment_list(days=days)
     if not shopping_list:
-        messages.info(request, "Niciun produs nu este sub stocul minim.")
+        messages.info(request, "Niciun produs nu necesită reaprovizionare pe baza stocului disponibil.")
         return redirect("comparator:inventory_index")
     messages.success(request, f"Lista «{shopping_list.name}» a fost generată din stoc.")
     return redirect("comparator:shopping_list_detail", pk=shopping_list.pk)

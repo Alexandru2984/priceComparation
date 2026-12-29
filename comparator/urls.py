@@ -165,6 +165,10 @@ urlpatterns = [
         name="shopping_list_item_delete",
     ),
     path("stoc/", staff_member_required(views_inventory.inventory_index), name="inventory_index"),
+    path("stoc/<int:pk>/", staff_member_required(views_inventory.inventory_item_detail), name="inventory_item_detail"),
+    path("stoc/<int:pk>/loturi/adauga/", app_admin_required(views_inventory.inventory_lot_create), name="inventory_lot_create"),
+    path("stoc/loturi/<int:pk>/elibereaza/", app_admin_required(views_inventory.inventory_lot_release), name="inventory_lot_release"),
+    path("stoc/<int:pk>/inventar-fizic/", app_admin_required(views_inventory.inventory_count_record), name="inventory_count_record"),
     path(
         "stoc/vanzari/importa/",
         app_admin_required(views_inventory.sales_import_create),
