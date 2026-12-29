@@ -13,7 +13,7 @@ from comparator.models import (
     StockMovement,
     Supplier,
 )
-from comparator.services.inventory import create_replenishment_list, sync_invoice_stock, sync_stock_from_line
+from comparator.services.inventory import create_replenishment_list, inventory_with_balance, sync_invoice_stock, sync_stock_from_line
 
 
 class InventoryServiceTests(TestCase):
@@ -24,6 +24,26 @@ class InventoryServiceTests(TestCase):
             minimum_quantity=Decimal("5"),
             target_quantity=Decimal("12"),
         )
+
+    def test_empty_inventory_filter_never_returns_unrelated_stock(self):
+        other = Product.objects.create(name="Fără stoc", base_unit="L")
+        self.assertIsNone(inventory_with_balance(InventoryItem.objects.filter(product=other)).first())
+        self.inventory.active = False
+        self.inventory.save(update_fields=["active"])
+        self.assertIsNone(create_replenishment_list())
+
+    def test_price_list_cannot_create_stock_receipt(self):
+        supplier = Supplier.objects.create(name="Catalog furnizor")
+        invoice = Invoice.objects.create(
+            supplier=supplier, issued_at=date.today(), receive_into_stock=True,
+            document_type=Invoice.DocumentType.PRICE_LIST,
+        )
+        line = InvoiceLine.objects.create(
+            invoice=invoice, original_name="Lapte", quantity=2, base_unit="L",
+            unit_price_gross=5, matched_product=self.product, needs_review=False,
+        )
+        self.assertIsNone(sync_stock_from_line(line))
+        self.assertFalse(StockMovement.objects.filter(invoice_line=line).exists())
 
     def test_stock_is_audited_sum_and_replenishment_targets_policy(self):
         StockMovement.objects.create(

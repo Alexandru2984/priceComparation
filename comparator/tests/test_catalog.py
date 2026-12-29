@@ -3,12 +3,14 @@ from datetime import date
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.test import TestCase
 from openpyxl import load_workbook
 
 from comparator.catalog import infer_category
-from comparator.models import MetroOffer, MetroOfferTier, MetroScrapedProduct, MetroScrapeJob, Product
+from comparator.models import MetroOffer, MetroOfferTier, MetroScrapedProduct, MetroScrapeJob, Product, ProductCode
+from comparator.services.barcodes import assign_ean, is_valid_gtin
 
 
 class CategoryTests(TestCase):
@@ -111,3 +113,26 @@ class CatalogExportTests(TestCase):
         self.assertIn(b"\t\t=SUM(1,1)", csv_response.content)
         self.assertEqual(exported, "'\t=SUM(1,1)")
         dangerous.delete()
+
+
+class BarcodeIntegrityTests(TestCase):
+    def test_legacy_ean_owner_cannot_be_overwritten(self):
+        owner = Product.objects.create(name="Proprietar EAN", ean="4006381333931", base_unit="BUC")
+        other = Product.objects.create(name="Alt produs", base_unit="BUC")
+        with self.assertRaises(ValidationError):
+            assign_ean(other, owner.ean)
+        self.assertFalse(ProductCode.objects.filter(product=other).exists())
+
+    def test_unicode_digit_input_does_not_raise(self):
+        self.assertFalse(is_valid_gtin("²" * 13))
+
+    def test_existing_alias_cannot_be_stolen_by_new_product_form(self):
+        owner = Product.objects.create(name="Proprietar alias", base_unit="BUC")
+        ProductCode.objects.create(product=owner, kind=ProductCode.Kind.EAN, code="4006381333931")
+        self.client.force_login(get_user_model().objects.create_superuser("catalog-owner", password="test-pass"))
+        response = self.client.post("/app/catalog/adauga/", {
+            "name": "Produs nou", "base_unit": "BUC", "ean": "4006381333931", "active": "on",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Product.objects.filter(name="Produs nou").exists())
+        self.assertEqual(ProductCode.objects.get(code="4006381333931").product, owner)

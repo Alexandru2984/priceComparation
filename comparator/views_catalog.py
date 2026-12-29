@@ -2,6 +2,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Q
 from django.http import Http404, HttpResponse, HttpResponseNotAllowed, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -114,11 +115,16 @@ def catalog_export(request, file_format):
 def product_create(request):
     form = ProductForm(request.POST or None)
     if form.is_valid():
-        product = form.save()
-        if product.ean:
-            assign_ean(product, product.ean)
-        messages.success(request, "Produsul a fost adăugat în catalogul urmărit.")
-        return redirect("comparator:product_list")
+        try:
+            with transaction.atomic():
+                product = form.save()
+                if product.ean:
+                    assign_ean(product, product.ean)
+        except ValidationError as exc:
+            form.add_error("ean", exc)
+        else:
+            messages.success(request, "Produsul a fost adăugat în catalogul urmărit.")
+            return redirect("comparator:product_list")
     return render(request, "comparator/form.html", {"form": form, "title": "Produs urmărit nou"})
 
 

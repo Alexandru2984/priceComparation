@@ -5,11 +5,12 @@ from django.db.models import DecimalField, Sum, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from comparator.models import InventoryItem, ShoppingList, ShoppingListItem, StockMovement
+from comparator.models import InventoryItem, Invoice, ShoppingList, ShoppingListItem, StockMovement
 
 
 def inventory_with_balance(queryset=None):
-    queryset = queryset or InventoryItem.objects.all()
+    if queryset is None:
+        queryset = InventoryItem.objects.all()
     return queryset.select_related("product").annotate(
         _current_quantity=Coalesce(
             Sum("movements__quantity_delta"),
@@ -24,6 +25,7 @@ def sync_stock_from_line(line):
     existing = StockMovement.objects.filter(invoice_line=line).first()
     should_receive = (
         line.invoice.receive_into_stock
+        and line.invoice.document_type != Invoice.DocumentType.PRICE_LIST
         and not line.needs_review
         and bool(line.matched_product_id)
     )
