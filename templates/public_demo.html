@@ -1,6 +1,21 @@
 {% extends "base.html" %}
 {% load static %}
 {% block title %}PriceMatch · Compară costul real al achizițiilor{% endblock %}
+{% block metadata %}
+  {% if deployment_environment == "staging" %}<meta name="robots" content="noindex,nofollow,noarchive">{% endif %}
+  <meta name="description" content="Compară prețurile pe kilogram, litru, bucată și bax cu calculatorul PriceMatch. Gestionează achizițiile, facturile și stocul magazinului.">
+  <link rel="canonical" href="{{ canonical_url }}">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="ro_RO">
+  <meta property="og:title" content="PriceMatch · Calculator de achiziții">
+  <meta property="og:description" content="Compară două oferte, cantități și pachete întregi pentru a vedea costul real.">
+  <meta property="og:url" content="{{ canonical_url }}">
+  <meta property="og:image" content="{{ social_image_url }}">
+  <meta property="og:image:alt" content="PriceMatch, compară costul achizițiilor">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+{% endblock %}
 {% block content %}
 <section class="public-intro">
   <div class="public-intro-copy">
@@ -67,6 +82,13 @@
       <td><span class="badge {{ row.status|lower }}">{{ row.difference|floatformat:1 }}%</span></td>
     </tr>{% endfor %}</tbody>
   </table>
+</section>
+<section class="public-faq">
+  <h2>Întrebări frecvente</h2>
+  <details><summary>Cum se calculează prețul pe kilogram, litru sau bucată?</summary><p>Împarte prețul pachetului la cantitatea pe care o conține. Calculatorul înmulțește prețul pachetului cu numărul de pachete întregi necesare pentru cantitatea aleasă.</p></details>
+  <details><summary>Pot compara baxuri cu ambalaje individuale?</summary><p>Da. Introdu cantitatea totală din fiecare ambalaj și prețul lui, folosind aceeași unitate pentru ambele oferte.</p></details>
+  <details><summary>Calculatorul afișează prețurile actuale ale magazinelor?</summary><p>Valorile din calculator sunt cele introduse de tine. Exemplele inițiale sunt demonstrative.</p></details>
+  <details><summary>Ce pot face într-un cont PriceMatch?</summary><p>Un cont autorizat oferă acces la documente, catalog, comparații pe baza ofertelor, stoc, alerte și liste de cumpărături.</p></details>
 </section>
 {% endblock %}
 {% block scripts %}<script src="{% static 'public_calculator.js' %}" defer></script>{% endblock %}

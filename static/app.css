@@ -177,3 +177,9 @@ progress { display: block; width: 100%; height: 7px; margin-top: 10px; accent-co
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
 }
+
+.public-faq { margin-top: 40px; }
+.public-faq h2 { font-size: 28px; }
+.public-faq details { border-bottom: 1px solid var(--line); padding: 14px 0; }
+.public-faq summary { cursor: pointer; font-weight: 700; min-height: 36px; }
+.public-faq p { color: var(--muted); max-width: 720px; margin: 8px 0 0; }

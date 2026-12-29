@@ -9,8 +9,10 @@ from .views import (
     page_not_found,
     permission_denied,
     public_demo,
+    robots_txt,
     server_error,
     service_worker,
+    sitemap,
 )
 
 handler400 = bad_request
@@ -19,6 +21,8 @@ handler404 = page_not_found
 handler500 = server_error
 
 urlpatterns = [
+    path("robots.txt", robots_txt, name="robots"),
+    path("sitemap.xml", sitemap, name="sitemap"),
     path("service-worker.js", service_worker, name="service_worker"),
     path("", public_demo, name="public_demo"),
     # This path intentionally precedes django-two-factor-auth's identical URL.

@@ -1,7 +1,11 @@
 from decimal import Decimal
 
 from django.conf import settings
+from django.http import HttpResponse
 from django.shortcuts import redirect, render
+from django.templatetags.static import static
+from django.urls import reverse
+from django.views.decorators.http import require_safe
 from two_factor.views import LoginView as TwoFactorLoginView
 
 from .forms import PublicComparisonForm
@@ -25,6 +29,7 @@ class PriceMatchLoginView(TwoFactorLoginView):
     }
 
 
+@require_safe
 def public_demo(request):
     if request.user.is_staff:
         return redirect("comparator:dashboard")
@@ -37,6 +42,8 @@ def public_demo(request):
         "public_demo.html",
         {
             "public_mode": True,
+            "canonical_url": request.build_absolute_uri(reverse("public_demo")),
+            "social_image_url": request.build_absolute_uri(static("social-preview.png")),
             "comparison_form": form,
             "public_comparison": comparison,
             "mock_comparisons": [
@@ -66,6 +73,29 @@ def public_demo(request):
                 },
             ],
         },
+    )
+
+
+
+@require_safe
+def robots_txt(request):
+    if settings.DEPLOYMENT_ENVIRONMENT == "staging":
+        return HttpResponse("User-agent: *\nDisallow: /\n", content_type="text/plain")
+    sitemap = request.build_absolute_uri(reverse("sitemap"))
+    return HttpResponse(
+        f"User-agent: *\nDisallow: /app/\nDisallow: /admin/\nDisallow: /account/\nSitemap: {sitemap}\n",
+        content_type="text/plain",
+    )
+
+
+@require_safe
+def sitemap(request):
+    if settings.DEPLOYMENT_ENVIRONMENT == "staging":
+        return HttpResponse(status=404)
+    return render(
+        request, "sitemap.xml",
+        {"canonical_url": request.build_absolute_uri(reverse("public_demo"))},
+        content_type="application/xml",
     )
 
 

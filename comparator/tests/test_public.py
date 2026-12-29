@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 
 class PublicCalculatorTests(TestCase):
@@ -30,3 +30,22 @@ class PublicCalculatorTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(response.context["public_comparison"])
         self.assertIn("size_a", response.context["comparison_form"].errors)
+
+
+    def test_public_page_is_canonical_and_sitemap_excludes_private_routes(self):
+        response = self.client.get("/?quantity=1")
+        self.assertContains(response, 'rel="canonical" href="http://testserver/"')
+        self.assertNotContains(response, 'name="robots" content="noindex')
+        robots = self.client.get("/robots.txt")
+        self.assertContains(robots, "Disallow: /app/")
+        sitemap = self.client.get("/sitemap.xml")
+        self.assertContains(sitemap, "<loc>http://testserver/</loc>")
+        self.assertNotContains(sitemap, "/app/")
+        private = self.client.get("/app/")
+        self.assertIn("noindex", private["X-Robots-Tag"])
+
+    @override_settings(DEPLOYMENT_ENVIRONMENT="staging")
+    def test_staging_is_excluded_from_indexing(self):
+        self.assertIn("noindex", self.client.get("/")["X-Robots-Tag"])
+        self.assertContains(self.client.get("/robots.txt"), "Disallow: /")
+        self.assertEqual(self.client.get("/sitemap.xml").status_code, 404)

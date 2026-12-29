@@ -8,7 +8,6 @@ from comparator.auth import enforce_mfa
 from comparator.models import ActivityLog
 from pricecompare.security import get_client_ip_address
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -105,7 +104,10 @@ class SecurityHeadersMiddleware:
         response.setdefault(
             "Permissions-Policy", f"camera={camera}, microphone=(), geolocation=(), payment=()"
         )
-        if request.path_info.startswith(("/app/", "/admin/", "/account/")) or request.path_info == "/":
+        private = request.path_info.startswith(("/app/", "/admin/", "/account/"))
+        if private or settings.DEPLOYMENT_ENVIRONMENT == "staging" or response.status_code >= 400:
+            response["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+        if private or request.path_info == "/":
             # Keep authentication and private HTML unchanged between Django and the browser.
             # In particular, this prevents edge-side script injection on sensitive pages.
             response["Cache-Control"] = "private, no-store, no-transform"

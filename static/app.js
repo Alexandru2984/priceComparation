@@ -170,3 +170,10 @@ document.querySelectorAll("[data-document-upload]").forEach((uploadArea) => {
     }
   });
 });
+
+
+if (window.isSecureContext && "serviceWorker" in navigator && document.body.classList.contains("workspace-page")) {
+  navigator.serviceWorker.register("/service-worker.js", {scope: "/"}).catch(() => {
+    // The application remains available normally if installation is unsupported.
+  });
+}
