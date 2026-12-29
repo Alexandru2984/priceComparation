@@ -48,6 +48,7 @@ class ActivityAuditMiddleware:
     AUDITED_READ_VIEWS = {
         "comparator:data_export_download", "comparator:invoice_file_download",
         "comparator:document_page_download", "comparator:catalog_export", "comparator:weekly_report_export",
+        "comparator:supplier_report_export",
     }
 
     def __init__(self, get_response):

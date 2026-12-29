@@ -194,6 +194,10 @@ class Product(models.Model):
             offers = list(self.metro_offers.filter(active=True, valid_from__lte=today))
         else:
             offers = [offer for offer in prefetched if offer.active and offer.valid_from <= today]
+        return self.select_metro_offer(offers, base_quantity, minimize_total=minimize_total)
+
+    @staticmethod
+    def select_metro_offer(offers, base_quantity=None, *, minimize_total=False):
         if not offers:
             return None
         preferred_store = settings.PREFERRED_METRO_STORE.strip()
@@ -1025,8 +1029,8 @@ class InvoiceLine(models.Model):
             return None
         return self.matched_product.current_metro_offer(self.total_base_quantity)
 
-    def comparison(self):
-        offer = self.best_metro_offer()
+    def comparison(self, offer=None):
+        offer = offer if offer is not None else self.best_metro_offer()
         if not offer or self.matched_product.base_unit != self.base_unit:
             return None
         invoice_price = self.price_per_base_unit

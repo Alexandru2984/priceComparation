@@ -47,6 +47,13 @@ urlpatterns = [
         name="ocr_evaluation",
     ),
     path("furnizori/", staff_member_required(views_suppliers.supplier_list), name="supplier_list"),
+    path("furnizori/analiza/", staff_member_required(views_reports.supplier_report), name="supplier_report"),
+    path(
+        "furnizori/analiza/export/",
+        staff_member_required(views_reports.supplier_report),
+        {"export": True},
+        name="supplier_report_export",
+    ),
     path(
         "configurare/import-initial/",
         app_admin_required(views_suppliers.initial_import_create),
