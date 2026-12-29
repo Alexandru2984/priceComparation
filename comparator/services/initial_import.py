@@ -3,7 +3,6 @@ import io
 import json
 import re
 import unicodedata
-import zipfile
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
@@ -15,9 +14,8 @@ from comparator.catalog import CATEGORY_CHOICES, infer_category
 from comparator.models import BaseUnit, InitialDataImport, InventoryItem, Product, StockMovement, Supplier
 
 from .barcodes import assign_ean, is_valid_gtin, normalize_barcode
+from .spreadsheets import MAX_COLUMNS, MAX_ROWS, validate_xlsx_archive
 
-MAX_ROWS = 5000
-MAX_XLSX_UNCOMPRESSED = 50 * 1024 * 1024
 CATEGORIES = {value for value, _ in CATEGORY_CHOICES}
 CATEGORY_BY_NORMALIZED_NAME = {}
 
@@ -44,7 +42,8 @@ def _decimal(value, default=None):
         return default
     cleaned = str(value).strip().replace(" ", "").replace(",", ".")
     try:
-        return Decimal(cleaned)
+        result = Decimal(cleaned)
+        return result if result.is_finite() else None
     except (InvalidOperation, ValueError):
         return None
 
@@ -69,7 +68,13 @@ def _unit(value):
 
 
 def _records(sheet):
-    iterator = sheet.iter_rows(values_only=True)
+    if (sheet.max_row or 0) > MAX_ROWS + 1 or (sheet.max_column or 0) > MAX_COLUMNS:
+        raise ValueError("Dimensiunile foii de calcul depășesc limitele de import.")
+    iterator = sheet.iter_rows(
+        max_col=min(sheet.max_column or MAX_COLUMNS, MAX_COLUMNS),
+        max_row=min(sheet.max_row or MAX_ROWS + 2, MAX_ROWS + 2),
+        values_only=True,
+    )
     headers = next(iterator, None)
     if not headers:
         return []
@@ -78,6 +83,8 @@ def _records(sheet):
     for row_number, values in enumerate(iterator, start=2):
         record = {header: value for header, value in zip(headers, values) if header}
         if any(value not in (None, "") for value in record.values()):
+            if row_number > MAX_ROWS + 1:
+                raise ValueError(f"O foaie poate avea maximum {MAX_ROWS} rânduri de date.")
             rows.append((row_number, record))
     return rows
 
@@ -202,22 +209,22 @@ def _stock_rows(sheet, product_rows):
 def parse_initial_workbook(upload):
     data = upload.read()
     upload.seek(0)
+    validate_xlsx_archive(data)
     try:
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            if sum(item.file_size for item in archive.infolist()) > MAX_XLSX_UNCOMPRESSED:
-                raise ValueError("Registrul XLSX se extinde la peste 50 MB și a fost refuzat.")
-        workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True, keep_links=False)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ValueError("Registrul XLSX nu este valid.") from exc
-    sheets = {_normal(name): workbook[name] for name in workbook.sheetnames}
-    missing = [name for name in ("furnizori", "produse", "stoc") if name not in sheets]
-    if missing:
-        raise ValueError("Lipsesc foile obligatorii: " + ", ".join(missing) + ".")
-    suppliers = _supplier_rows(sheets["furnizori"])
-    products = _product_rows(sheets["produse"])
-    stock = _stock_rows(sheets["stoc"], products)
-    rows = [*suppliers, *products, *stock]
-    workbook.close()
+    try:
+        sheets = {_normal(name): workbook[name] for name in workbook.sheetnames}
+        missing = [name for name in ("furnizori", "produse", "stoc") if name not in sheets]
+        if missing:
+            raise ValueError("Lipsesc foile obligatorii: " + ", ".join(missing) + ".")
+        suppliers = _supplier_rows(sheets["furnizori"])
+        products = _product_rows(sheets["produse"])
+        stock = _stock_rows(sheets["stoc"], products)
+        rows = [*suppliers, *products, *stock]
+    finally:
+        workbook.close()
     if not rows:
         raise ValueError("Registrul nu conține niciun rând de importat.")
     if len(rows) > MAX_ROWS:
