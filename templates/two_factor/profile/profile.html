@@ -1,0 +1,20 @@
+{% extends "two_factor/_base.html" %}
+{% block title %}Securitatea contului{% endblock %}
+{% block content %}
+  <h1>Securitatea contului</h1>
+  {% if default_device %}
+    <p>Ai configurat un dispozitiv de autentificare în doi pași.</p>
+    <h2>Coduri de recuperare</h2>
+    <p>Ai {{ backup_tokens }} coduri de recuperare disponibile. Păstrează-le într-un loc sigur, separat de telefon.</p>
+    <p><a class="button primary" href="{% url 'two_factor:backup_tokens' %}">Gestionează codurile</a></p>
+    {% if mfa_required %}
+      <p>Autentificarea în doi pași este obligatorie. Pentru resetarea dispozitivului, contactează administratorul.</p>
+    {% else %}
+      <p><a class="button" href="{% url 'two_factor:disable' %}">Dezactivează autentificarea în doi pași</a></p>
+    {% endif %}
+  {% else %}
+    <p>Configurează o aplicație de autentificare pentru contul tău.</p>
+    <p><a class="button primary" href="{% url 'two_factor:setup' %}">Configurează dispozitivul</a></p>
+  {% endif %}
+  <p><a href="{% url 'comparator:dashboard' %}">Înapoi la panou</a></p>
+{% endblock %}

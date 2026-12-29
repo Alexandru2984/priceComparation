@@ -9,40 +9,57 @@
   <link rel="manifest" href="{% static 'manifest.json' %}">
   <link rel="stylesheet" href="{% static 'app.css' %}">
 </head>
-<body>
-  <header class="topbar">
-    <a class="brand" href="{% if user.is_staff %}{% url 'comparator:dashboard' %}{% else %}{% url 'public_demo' %}{% endif %}"><span>PM</span> PriceMatch</a>
+<body class="{% if user.is_staff %}workspace-page{% else %}public-page{% endif %}">
+  <a class="skip-link" href="#main-content">Sari la conținut</a>
+  <header class="topbar{% if user.is_staff %} workspace-topbar{% endif %}">
+    <a class="brand" href="{% if user.is_staff %}{% url 'comparator:dashboard' %}{% else %}{% url 'public_demo' %}{% endif %}"><span aria-hidden="true">PM</span> PriceMatch</a>
     {% if user.is_staff %}
-      <nav>
-        <a href="{% url 'comparator:dashboard' %}">Panou</a>
-        <a href="{% url 'comparator:invoice_list' %}">Documente</a>
-        <a href="{% url 'comparator:matching_quality' %}">Potriviri</a>
-        <a href="{% url 'comparator:ocr_evaluation' %}">Calibrare OCR</a>
-        <a href="{% url 'comparator:product_list' %}">Produse</a>
-        <a href="{% url 'comparator:metro_list' %}">Prețuri METRO</a>
-        <a href="{% url 'comparator:shopping_list_index' %}">Cumpărături</a>
-        <a href="{% url 'comparator:inventory_index' %}">Stoc</a>
-        <a href="{% url 'comparator:margin_analysis' %}">Marje</a>
-        <a href="{% url 'comparator:weekly_report' %}">Raport</a>
-        <a href="{% url 'comparator:price_alert_list' %}">Alerte</a>
-        <a href="{% url 'comparator:notification_settings' %}">Notificări</a>
-        <a href="{% url 'comparator:supplier_list' %}">Furnizori</a>
-        <a href="{% url 'comparator:readiness' %}">Stare</a>
-        {% if user.is_superuser %}<a href="{% url 'comparator:operations' %}">Operare</a><a href="{% url 'comparator:data_export_index' %}">Exporturi</a><a href="{% url 'comparator:initial_import_create' %}">Import inițial</a><a href="{% url 'comparator:activity_log' %}">Jurnal</a>{% endif %}
+      <button class="button small nav-toggle" type="button" aria-expanded="false" aria-controls="workspace-nav" data-nav-toggle>Meniu <span aria-hidden="true">☰</span></button>
+      <nav class="site-nav" id="workspace-nav" aria-label="Navigare principală">
+        <a href="{% url 'comparator:dashboard' %}"{% if request.resolver_match.url_name == 'dashboard' %} aria-current="page"{% endif %}>Panou</a>
+        <details class="nav-group"><summary>Documente</summary><div class="nav-links">
+          <a href="{% url 'comparator:invoice_list' %}">Toate documentele</a>
+          <a href="{% url 'comparator:document_inbox' %}">Inbox documente</a>
+          <a href="{% url 'comparator:matching_quality' %}">Potriviri</a>
+          <a href="{% url 'comparator:ocr_evaluation' %}">Calibrare OCR</a>
+        </div></details>
+        <details class="nav-group"><summary>Prețuri</summary><div class="nav-links">
+          <a href="{% url 'comparator:product_list' %}">Produse</a>
+          <a href="{% url 'comparator:metro_list' %}">Prețuri METRO</a>
+          <a href="{% url 'comparator:barcode_scanner' %}">Scanează EAN</a>
+          <a href="{% url 'comparator:supplier_list' %}">Furnizori</a>
+          <a href="{% url 'comparator:price_alert_list' %}">Alerte</a>
+          <a href="{% url 'comparator:notification_settings' %}">Notificări</a>
+        </div></details>
+        <details class="nav-group"><summary>Gestiune</summary><div class="nav-links">
+          <a href="{% url 'comparator:shopping_list_index' %}">Cumpărături</a>
+          <a href="{% url 'comparator:inventory_index' %}">Stoc</a>
+          <a href="{% url 'comparator:margin_analysis' %}">Marje</a>
+          <a href="{% url 'comparator:weekly_report' %}">Raport săptămânal</a>
+        </div></details>
+        <details class="nav-group"><summary>Cont și sistem</summary><div class="nav-links">
+          <a href="{% url 'comparator:readiness' %}">Stare sistem</a>
+          {% if user.is_superuser %}
+            <a href="{% url 'comparator:operations' %}">Operare</a>
+            <a href="{% url 'comparator:data_export_index' %}">Exporturi</a>
+            <a href="{% url 'comparator:initial_import_create' %}">Import inițial</a>
+            <a href="{% url 'comparator:activity_log' %}">Jurnal</a>
+          {% endif %}
+          {% if mfa_required %}<a href="{% url 'two_factor:profile' %}">Securitatea contului</a>{% endif %}
+          <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="nav-logout" type="submit">Ieșire</button></form>
+        </div></details>
       </nav>
-      <a class="button primary small" href="{% url 'comparator:invoice_create' %}">+ Document</a>
-      {% if mfa_required %}<a href="{% url 'two_factor:profile' %}">MFA</a>{% endif %}
-      <form method="post" action="{% url 'admin:logout' %}">{% csrf_token %}<button class="link" type="submit">Ieșire</button></form>
+      <a class="button primary small quick-document" href="{% url 'comparator:invoice_create' %}">+ Document</a>
     {% else %}
-      <nav><a href="{% url 'public_demo' %}">Demo public</a></nav>
-      <a class="button primary small" href="{% url 'two_factor:login' %}?next={% url 'comparator:dashboard' %}">Login admin</a>
+      <nav class="public-nav" aria-label="Navigare principală"><a href="{% url 'public_demo' %}#calculator">Calculator</a></nav>
+      <a class="button primary small" href="{% url 'two_factor:login' %}?next={% url 'comparator:dashboard' %}">Intră în cont</a>
     {% endif %}
   </header>
   {% if deployment_environment == "staging" %}<div class="staging-banner">MEDIU DE TEST · Nu introduce documente sau secrete reale</div>{% endif %}
 
-  <main class="container">
+  <main class="container" id="main-content" tabindex="-1">
     {% if messages %}
-      <div class="messages">
+      <div class="messages" role="status" aria-live="polite">
         {% for message in messages %}<div class="message {{ message.tags }}">{{ message }}</div>{% endfor %}
       </div>
     {% endif %}
@@ -50,7 +67,7 @@
   </main>
   <footer>{% if user.is_staff %}Zonă privată · {{ user.username }} · {% if user.is_superuser %}administrator{% else %}operator{% endif %}{% else %}Mod public demonstrativ · fără date reale{% endif %}</footer>
   <script src="{% static 'app.js' %}" defer></script>
-  <script src="{% static 'product_autocomplete.js' %}" defer></script>
+  {% if user.is_staff %}<script src="{% static 'product_autocomplete.js' %}" defer></script>{% endif %}
   {% block scripts %}{% endblock %}
 </body>
 </html>

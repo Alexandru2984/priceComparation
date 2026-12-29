@@ -4,6 +4,8 @@ from django.conf import settings
 from django.shortcuts import redirect, render
 from two_factor.views import LoginView as TwoFactorLoginView
 
+from .forms import PublicComparisonForm
+
 
 class PriceMatchLoginView(TwoFactorLoginView):
     """Use password-only login when MFA is explicitly disabled."""
@@ -26,14 +28,17 @@ class PriceMatchLoginView(TwoFactorLoginView):
 def public_demo(request):
     if request.user.is_staff:
         return redirect("comparator:dashboard")
+    form = PublicComparisonForm(request.GET or {
+        "unit": "L", "quantity": "10", "size_a": "6", "price_a": "32.40", "size_b": "2", "price_b": "11.40",
+    })
+    comparison = form.comparison() if form.is_valid() else None
     return render(
         request,
         "public_demo.html",
         {
             "public_mode": True,
-            "mock_product_count": 126,
-            "mock_offer_count": 118,
-            "mock_review_count": 4,
+            "comparison_form": form,
+            "public_comparison": comparison,
             "mock_comparisons": [
                 {
                     "product": "Iaurt natur 400 g",

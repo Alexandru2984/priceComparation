@@ -46,6 +46,13 @@ class AccessControlTests(TestCase):
         response = self.client.get("/app/")
         self.assertRedirects(response, "/account/login/?next=/app/", fetch_redirect_response=False)
 
+    def test_operator_can_logout_using_the_public_account_route(self):
+        self.client.force_login(self.staff)
+        self.assertEqual(self.client.get("/account/logout/").status_code, 405)
+        response = self.client.post("/account/logout/")
+        self.assertRedirects(response, "/")
+        self.assertNotIn("_auth_user_id", self.client.session)
+
     def test_staff_user_can_open_private_app(self):
         self.client.force_login(self.staff)
         self.assertEqual(self.client.get("/app/").status_code, 200)
