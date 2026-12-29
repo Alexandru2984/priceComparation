@@ -136,11 +136,28 @@ class MonitoringTests(TestCase):
         with self.assertRaises(CommandError):
             call_command("monitor_pricematch", fail_on_error=True, verbosity=0)
 
-    def test_worker_once_records_stopped_state(self):
+    def test_one_off_processing_preserves_long_running_worker_heartbeat(self):
+        heartbeat(WORKER_KEY)
+        previous = OperationalHeartbeat.objects.get(pk=WORKER_KEY).last_seen_at
         call_command("process_document_queue", once=True, verbosity=0)
         worker = OperationalHeartbeat.objects.get(pk=WORKER_KEY)
+        self.assertEqual(worker.state, OperationalHeartbeat.State.IDLE)
+        self.assertEqual(worker.last_seen_at, previous)
+
+    @patch("comparator.management.commands.process_document_queue.close_old_connections")
+    @patch("comparator.management.commands.process_document_queue.signal.signal")
+    @patch("comparator.management.commands.process_document_queue.time.sleep")
+    def test_continuous_worker_reports_idle_and_graceful_stop(self, sleep, signals, close_connections):
+        def stop_after_poll(_seconds):
+            worker = OperationalHeartbeat.objects.get(pk=WORKER_KEY)
+            self.assertEqual(worker.state, OperationalHeartbeat.State.IDLE)
+            handler = signals.call_args_list[0].args[1]
+            handler(None, None)
+
+        sleep.side_effect = stop_after_poll
+        call_command("process_document_queue", verbosity=0)
+        worker = OperationalHeartbeat.objects.get(pk=WORKER_KEY)
         self.assertEqual(worker.state, OperationalHeartbeat.State.STOPPED)
-        self.assertIsNone(worker.job_id)
 
 
     def test_cleanup_retains_unresolved_incidents(self):

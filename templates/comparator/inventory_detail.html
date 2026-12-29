@@ -2,7 +2,7 @@
 {% block title %}Stoc {{ item.product.name }} · PriceMatch{% endblock %}
 {% block content %}
 <div class="page-head"><div><h1>{{ item.product.name }}</h1><p>{{ item.product.get_base_unit_display }} · evidență de stoc și loturi</p></div><div class="actions"><a class="button" href="{% url 'comparator:inventory_index' %}">Toate stocurile</a><a class="button" href="{% url 'comparator:product_detail' item.product_id %}">Fișa produsului</a>{% if request.user.is_superuser %}<a class="button" href="{% url 'comparator:inventory_item_edit' item.pk %}">Politică stoc</a><a class="button primary" href="{% url 'comparator:stock_movement_create' item.pk %}">Înregistrează mișcare</a>{% endif %}</div></div>
-<section class="stats compact-stats">
+<section class="stats compact-stats stock-detail-stats">
   <article><strong>{{ row.current|floatformat:-3 }}</strong><span>{{ item.product.base_unit }} înregistrate</span></article>
   <article><strong>{{ row.allocated|floatformat:-3 }}</strong><span>alocate în loturi · {{ row.lot_count }} active</span></article>
   <article class="{% if row.allocation_conflict %}warn{% endif %}"><strong>{{ row.unallocated|floatformat:-3 }}</strong><span>cantitate nealocată</span></article>

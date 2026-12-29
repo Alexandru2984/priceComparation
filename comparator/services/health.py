@@ -62,7 +62,7 @@ def _ollama_check():
                 f"ollama pull {settings.OLLAMA_MODEL}",
             )
         return _check("Ollama", "OK", f"Model local disponibil: {settings.OLLAMA_MODEL}.")
-    except (requests.RequestException, ValueError):
+    except (requests.RequestException, ValueError, AttributeError, TypeError):
         return _check("Ollama", "WARN", "Serviciul local nu răspunde momentan.")
 
 

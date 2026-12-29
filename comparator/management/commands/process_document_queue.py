@@ -39,12 +39,13 @@ class Command(BaseCommand):
             while not should_stop:
                 if not options["once"]:
                     close_old_connections()
-                if time.monotonic() - last_heartbeat >= 60 or last_heartbeat == 0:
-                    heartbeat(WORKER_KEY)
-                    last_heartbeat = time.monotonic()
+                    if time.monotonic() - last_heartbeat >= 60 or last_heartbeat == 0:
+                        heartbeat(WORKER_KEY)
+                        last_heartbeat = time.monotonic()
                 job = claim_next_job()
                 if job:
-                    heartbeat(WORKER_KEY, OperationalHeartbeat.State.RUNNING, job.pk)
+                    if not options["once"]:
+                        heartbeat(WORKER_KEY, OperationalHeartbeat.State.RUNNING, job.pk)
                     self.stdout.write(f"Procesez documentul #{job.invoice_id}, job #{job.pk}.")
                     succeeded = process_claimed_job(job)
                     self.stdout.write(
@@ -52,11 +53,13 @@ class Command(BaseCommand):
                         if succeeded
                         else self.style.ERROR(f"Job #{job.pk} a eșuat.")
                     )
-                    heartbeat(WORKER_KEY)
-                    last_heartbeat = time.monotonic()
+                    if not options["once"]:
+                        heartbeat(WORKER_KEY)
+                        last_heartbeat = time.monotonic()
                 if options["once"]:
                     break
                 if not job:
                     time.sleep(options["poll_seconds"])
         finally:
-            heartbeat(WORKER_KEY, OperationalHeartbeat.State.STOPPED)
+            if not options["once"]:
+                heartbeat(WORKER_KEY, OperationalHeartbeat.State.STOPPED)

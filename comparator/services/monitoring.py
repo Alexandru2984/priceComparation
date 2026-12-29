@@ -258,7 +258,7 @@ def monitoring_summary():
     worker = OperationalHeartbeat.objects.filter(key=WORKER_KEY).first()
     incidents = OperationalIncident.objects.filter(resolved_at__isnull=True)
     return {
-        "monitor": monitor, "worker": worker,
+        "monitor": monitor, "worker": worker, "worker_check": _worker_check(timezone.now()),
         "monitor_stale": not monitor or monitor.last_seen_at < timezone.now() - timedelta(minutes=15),
         "errors": incidents.filter(severity=OperationalIncident.Severity.ERROR).count(),
         "warnings": incidents.filter(severity=OperationalIncident.Severity.WARN).count(),
