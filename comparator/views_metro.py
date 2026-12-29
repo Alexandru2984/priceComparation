@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, F, Max, Min, OuterRef, Q, Subquery
@@ -24,6 +24,7 @@ from .models import (
     MetroScrapeJob,
     Product,
 )
+from .services.barcodes import assign_ean, is_valid_gtin, normalize_barcode
 from .services.invoices import sync_all_confirmed_metro_lines
 from .services.metro_scraper import (
     import_scraped_rows,
@@ -202,11 +203,17 @@ def metro_price_anomaly_review(request, pk):
     return redirect("comparator:metro_price_anomalies")
 
 
-def _decimal(value, default="1"):
+def _decimal(value, default=None):
+    raw = (value or "").strip().replace(" ", "").replace(",", ".")
+    if not raw and default is not None:
+        raw = default
     try:
-        return Decimal((value or default).strip().replace(" ", "").replace(",", "."))
-    except (InvalidOperation, AttributeError):
-        return Decimal(default)
+        result = Decimal(raw)
+        if not result.is_finite():
+            raise InvalidOperation
+        return result
+    except InvalidOperation as exc:
+        raise ValueError("Valoare numerică invalidă.") from exc
 
 
 @transaction.atomic
@@ -227,34 +234,52 @@ def _import_metro_file(upload):
             raise ValueError(f"Linia {row_number}: nume lipsă sau base_unit invalid (BUC, KG, L).")
         ean = (row.get("ean") or "").strip()
         brand = (row.get("brand") or "").strip()
-        lookup = {"ean": ean} if ean else {"name": name, "brand": brand, "base_unit": unit}
-        product, _ = Product.objects.get_or_create(
-            **lookup,
-            defaults={"name": name, "brand": brand, "base_unit": unit, "ean": ean},
-        )
-        valid_from_raw = (row.get("valid_from") or "").strip()
-        valid_from = date.fromisoformat(valid_from_raw) if valid_from_raw else date.today()
-        offer = MetroOffer.objects.create(
-            product=product,
-            units_per_package=_decimal(row.get("units_per_package")),
-            unit_size=_decimal(row.get("unit_size")),
-            price_gross=_decimal(row.get("price_gross"), "0"),
-            valid_from=valid_from,
-            source=(row.get("source") or "METRO").strip(),
-        )
-        tier_min = (row.get("volume_min_packages") or "").strip()
-        tier_price = (row.get("volume_price_gross") or "").strip()
-        if bool(tier_min) != bool(tier_price):
-            raise ValueError(f"Linia {row_number}: completează împreună volume_min_packages și volume_price_gross.")
-        if tier_min:
-            min_packages = int(tier_min)
-            if min_packages < 2:
-                raise ValueError(f"Linia {row_number}: pragul de volum trebuie să fie minimum 2.")
-            MetroOfferTier.objects.create(
-                offer=offer,
-                min_packages=min_packages,
-                price_gross=_decimal(tier_price, "0"),
+        try:
+            if ean:
+                ean = normalize_barcode(ean)
+                if not is_valid_gtin(ean):
+                    raise ValueError("EAN/GTIN invalid.")
+            candidate = Product(name=name, brand=brand, base_unit=unit, ean=ean)
+            candidate.clean_fields()
+            product = None
+            if ean:
+                matches = list(Product.objects.filter(ean=ean)[:2])
+                if len(matches) > 1:
+                    raise ValueError("EAN-ul este asociat mai multor produse.")
+                product = matches[0] if matches else None
+                if product and product.base_unit != unit:
+                    raise ValueError("Unitatea de bază diferă de produsul existent.")
+            if product is None:
+                product, _ = Product.objects.get_or_create(
+                    name=name, brand=brand, base_unit=unit, defaults={"ean": ean},
+                )
+                if ean and product.ean and product.ean != ean:
+                    raise ValueError("Produsul existent are un alt EAN.")
+            if ean:
+                assign_ean(product, ean)
+            valid_from_raw = (row.get("valid_from") or "").strip()
+            valid_from = date.fromisoformat(valid_from_raw) if valid_from_raw else timezone.localdate()
+            offer = MetroOffer(
+                product=product,
+                units_per_package=_decimal(row.get("units_per_package"), "1"),
+                unit_size=_decimal(row.get("unit_size"), "1"),
+                price_gross=_decimal(row.get("price_gross")),
+                valid_from=valid_from,
+                source=(row.get("source") or "METRO").strip(),
             )
+            offer.clean_fields()
+            tier_min = (row.get("volume_min_packages") or "").strip()
+            tier_price = (row.get("volume_price_gross") or "").strip()
+            if bool(tier_min) != bool(tier_price):
+                raise ValueError("Completează împreună volume_min_packages și volume_price_gross.")
+            offer.save()
+            if tier_min:
+                tier = MetroOfferTier(offer=offer, min_packages=int(tier_min), price_gross=_decimal(tier_price))
+                tier.clean_fields()
+                tier.save()
+        except (ValidationError, ValueError, OverflowError) as exc:
+            detail = " ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
+            raise ValueError(f"Linia {row_number}: {detail}") from exc
         imported += 1
     return imported
 
@@ -264,7 +289,7 @@ def metro_import(request):
     if form.is_valid():
         try:
             count = _import_metro_file(form.cleaned_data["file"])
-        except (ValueError, UnicodeDecodeError) as exc:
+        except (ValueError, csv.Error) as exc:
             form.add_error("file", str(exc))
         else:
             messages.success(request, f"Au fost importate {count} prețuri METRO.")
