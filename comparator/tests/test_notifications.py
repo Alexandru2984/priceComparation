@@ -1,13 +1,13 @@
 import json
-from datetime import date
 from decimal import Decimal
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
+from django.utils import timezone
 
 from comparator.models import MetroOffer, PriceAlert, Product, PushSubscription
-from comparator.services.notifications import is_allowed_push_endpoint, send_triggered_price_alerts
+from comparator.services.notifications import PushSession, is_allowed_push_endpoint, send_triggered_price_alerts
 
 PUSH_SETTINGS = {
     "WEBPUSH_VAPID_PRIVATE_KEY": "/tmp/test-vapid.pem",
@@ -24,6 +24,18 @@ class PushEndpointTests(TestCase):
         self.assertFalse(is_allowed_push_endpoint("http://fcm.googleapis.com/wp/abc"))
         self.assertFalse(is_allowed_push_endpoint("https://fcm.googleapis.com.attacker.test/wp/abc"))
         self.assertFalse(is_allowed_push_endpoint("https://user:pass@fcm.googleapis.com/wp/abc"))
+        for endpoint in (
+            "https://[invalid", "https://fcm.googleapis.com:invalid/wp/abc",
+            "https://fcm.googleapis.com:8443/wp/abc", "https://fcm.googleapis.com/wp/abc#fragment",
+            "https://fcm.googleapis.com/wp/abc\n", "https://fcm.googleapis.com",
+        ):
+            self.assertFalse(is_allowed_push_endpoint(endpoint), endpoint)
+
+    @patch("requests.Session.request")
+    def test_push_client_disables_redirects(self, request):
+        with PushSession() as session:
+            session.post("https://fcm.googleapis.com/wp/abc", allow_redirects=True)
+        self.assertIs(request.call_args.kwargs["allow_redirects"], False)
 
 
 @override_settings(**PUSH_SETTINGS)
@@ -99,7 +111,7 @@ class PriceAlertDeliveryTests(TestCase):
             units_per_package=1,
             unit_size=2,
             price_gross=Decimal("4.00"),
-            valid_from=date(2026, 8, 9),
+            valid_from=timezone.localdate(),
         )
         self.alert = PriceAlert.objects.create(product=self.product, target_price=Decimal("2.10"))
         PushSubscription.objects.create(

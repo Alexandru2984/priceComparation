@@ -37,7 +37,7 @@ def push_subscribe(request):
         endpoint = subscription["endpoint"].strip()
         p256dh = subscription["keys"]["p256dh"].strip()
         auth = subscription["keys"]["auth"].strip()
-    except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+    except (json.JSONDecodeError, UnicodeDecodeError, KeyError, TypeError, AttributeError):
         return JsonResponse({"error": "Abonament invalid."}, status=400)
     token_pattern = re.compile(r"^[A-Za-z0-9_-]{16,255}$")
     if (
@@ -47,28 +47,33 @@ def push_subscribe(request):
         or not token_pattern.fullmatch(auth)
     ):
         return JsonResponse({"error": "Abonament invalid."}, status=400)
-    existing = PushSubscription.objects.filter(endpoint=endpoint).first()
-    if existing and existing.user_id != request.user.id:
+    defaults = {
+        "user": request.user,
+        "p256dh": p256dh,
+        "auth": auth,
+        "user_agent": request.headers.get("User-Agent", "")[:300],
+        "active": True,
+    }
+    subscription, created = PushSubscription.objects.get_or_create(endpoint=endpoint, defaults=defaults)
+    if subscription.user_id != request.user.id:
         return JsonResponse({"error": "Abonamentul aparține altui cont."}, status=409)
-    PushSubscription.objects.update_or_create(
-        endpoint=endpoint,
-        defaults={
-            "user": request.user,
-            "p256dh": p256dh,
-            "auth": auth,
-            "user_agent": request.headers.get("User-Agent", "")[:300],
-            "active": True,
-        },
-    )
+    if not created:
+        subscription.p256dh = p256dh
+        subscription.auth = auth
+        subscription.user_agent = defaults["user_agent"]
+        subscription.active = True
+        subscription.save(update_fields=["p256dh", "auth", "user_agent", "active", "updated_at"])
     return JsonResponse({"ok": True})
 
 
 def push_unsubscribe(request):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
+    if len(request.body) > 16_384:
+        return JsonResponse({"error": "Datele abonamentului sunt prea mari."}, status=400)
     try:
         endpoint = json.loads(request.body).get("endpoint", "").strip()
-    except (json.JSONDecodeError, AttributeError):
+    except (json.JSONDecodeError, UnicodeDecodeError, AttributeError, TypeError):
         return JsonResponse({"error": "Cerere invalidă."}, status=400)
     PushSubscription.objects.filter(user=request.user, endpoint=endpoint).update(active=False)
     return JsonResponse({"ok": True})
