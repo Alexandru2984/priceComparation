@@ -44,7 +44,6 @@ class Command(BaseCommand):
                     str(backup),
                     "--confirm",
                     "RESTORE",
-                    "--without-media",
                     "--verbosity",
                     "0",
                 ],
