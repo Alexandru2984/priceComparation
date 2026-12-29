@@ -4,8 +4,8 @@ import io
 import zipfile
 from xml.etree.ElementTree import ParseError
 
-from defusedxml.ElementTree import iterparse
 from defusedxml.common import DefusedXmlException
+from defusedxml.ElementTree import iterparse
 from openpyxl.utils.cell import coordinate_to_tuple, range_boundaries
 
 MAX_ROWS = 5000

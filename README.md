@@ -11,7 +11,7 @@ Pentru o copie criptată în afara VPS-ului folosește [ghidul de backup restic]
 Înaintea unei actualizări publice, verifică același commit pe subdomeniul separat folosind
 [checklistul de staging](docs/STAGING_CHECKLIST.md).
 
-## Ce face MVP-ul
+## Ce face PriceMatch
 
 - catalog incremental de produse urmărite;
 - prețuri METRO introduse manual sau importate din CSV;
@@ -49,6 +49,16 @@ Pentru o copie criptată în afara VPS-ului folosește [ghidul de backup restic]
   ofertele METRO curente, protejate prin teste care refuză reapariția query-urilor per produs.
 - constrângeri PostgreSQL pentru cantități, prețuri, procente, praguri METRO și scoruri, astfel încât
   importurile sau scripturile locale nu pot ocoli regulile financiare ale formularelor;
+
+## Product updates
+
+- Public purchase calculator with whole-package comparisons, canonical metadata, and a public sitemap.
+- Private product purchase simulator and direct transfer of required quantities into shopping lists.
+- Period-based financial insights with comparison coverage and supplier cost breakdowns.
+- Shopping list search, pagination, archive, reopen, and duplicate workflows.
+- Responsive grouped navigation and installable application icons.
+
+See the [product roadmap](docs/PRODUCT_ROADMAP.md) for the next implementation stages.
 
 ## Organizarea aplicației
 

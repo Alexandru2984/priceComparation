@@ -13,7 +13,12 @@ from comparator.models import (
     StockMovement,
     Supplier,
 )
-from comparator.services.inventory import create_replenishment_list, inventory_with_balance, sync_invoice_stock, sync_stock_from_line
+from comparator.services.inventory import (
+    create_replenishment_list,
+    inventory_with_balance,
+    sync_invoice_stock,
+    sync_stock_from_line,
+)
 
 
 class InventoryServiceTests(TestCase):

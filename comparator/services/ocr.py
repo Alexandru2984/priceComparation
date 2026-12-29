@@ -8,7 +8,6 @@ from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
 from comparator.validators import MAX_IMAGE_PIXELS, MAX_PDF_PAGES
 
-
 MAX_OCR_PIXELS = 20_000_000
 MAX_OCR_SIDE = 12_000
 TESSERACT_TIMEOUT_SECONDS = 30

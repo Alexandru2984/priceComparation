@@ -10,7 +10,14 @@ from PIL import Image, ImageDraw, ImageFont
 from comparator.models import Invoice, InvoiceLine, Product, Supplier
 from comparator.services.invoices import process_invoice, sync_metro_offer_from_line
 from comparator.services.matching import apply_match, normalize_name, rank_product_candidates, suggest_product
-from comparator.services.ocr import MAX_OCR_PIXELS, MAX_OCR_SIDE, OCRResult, _prepare_image, extract_text, extract_text_result
+from comparator.services.ocr import (
+    MAX_OCR_PIXELS,
+    MAX_OCR_SIDE,
+    OCRResult,
+    _prepare_image,
+    extract_text,
+    extract_text_result,
+)
 from comparator.services.parser import parse_heuristic, parse_invoice_text
 
 
