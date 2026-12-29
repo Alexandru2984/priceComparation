@@ -5,8 +5,9 @@ from pathlib import Path
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Count, Q
-from django.http import HttpResponseNotAllowed
+from django.http import HttpResponseBadRequest, HttpResponseNotAllowed
 from django.shortcuts import get_object_or_404, redirect, render
 
 from .forms import (
@@ -34,12 +35,28 @@ def shopping_list_index(request):
     if request.method == "POST" and form.is_valid():
         shopping_list = form.save()
         return redirect("comparator:shopping_list_detail", pk=shopping_list.pk)
-    lists = ShoppingList.objects.annotate(item_count=Count("items"))
-    return render(request, "comparator/shopping_list_index.html", {"lists": lists, "form": form})
+    status = request.GET.get("status", "open")
+    if status not in {"open", "archived", "all"}:
+        status = "open"
+    query = request.GET.get("q", "").strip()[:100]
+    lists = ShoppingList.objects.annotate(item_count=Count("items")).order_by("-created_at", "-pk")
+    if status != "all":
+        lists = lists.filter(archived=status == "archived")
+    if query:
+        lists = lists.filter(name__icontains=query)
+    page_obj = Paginator(lists, 25).get_page(request.GET.get("page"))
+    return render(request, "comparator/shopping_list_index.html", {
+        "lists": page_obj, "form": form, "status": status, "query": query,
+        "page_obj": page_obj, "page_query": _page_query(request),
+    })
 
 
+@transaction.atomic
 def shopping_list_detail(request, pk):
-    shopping_list = get_object_or_404(ShoppingList, pk=pk)
+    lists = ShoppingList.objects.select_for_update() if request.method == "POST" else ShoppingList.objects.all()
+    shopping_list = get_object_or_404(lists, pk=pk)
+    if request.method == "POST" and shopping_list.archived:
+        raise PermissionDenied("Redeschide lista înainte de a modifica articolele.")
     form = ShoppingListItemForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         item = form.save(commit=False)
@@ -73,8 +90,12 @@ def shopping_list_detail(request, pk):
     )
 
 
+@transaction.atomic
 def shopping_list_edit(request, pk):
-    shopping_list = get_object_or_404(ShoppingList, pk=pk)
+    lists = ShoppingList.objects.select_for_update() if request.method == "POST" else ShoppingList.objects.all()
+    shopping_list = get_object_or_404(lists, pk=pk)
+    if shopping_list.archived:
+        raise PermissionDenied("Redeschide lista înainte de a o modifica.")
     form = ShoppingListForm(request.POST or None, instance=shopping_list)
     if form.is_valid():
         form.save()
@@ -83,18 +104,57 @@ def shopping_list_edit(request, pk):
     return render(request, "comparator/form.html", {"form": form, "title": "Editează lista și bugetul"})
 
 
+
+@transaction.atomic
+def shopping_list_archive(request, pk):
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    state = request.POST.get("state")
+    if state not in {"archived", "open"}:
+        return HttpResponseBadRequest("Stare listă invalidă.")
+    shopping_list = get_object_or_404(ShoppingList.objects.select_for_update(), pk=pk)
+    shopping_list.archived = state == "archived"
+    shopping_list.save(update_fields=["archived"])
+    messages.success(request, "Lista a fost arhivată." if shopping_list.archived else "Lista a fost redeschisă.")
+    return redirect("comparator:shopping_list_detail", pk=pk)
+
+
+@transaction.atomic
+def shopping_list_duplicate(request, pk):
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    original = get_object_or_404(ShoppingList.objects.select_for_update(), pk=pk)
+    duplicate = ShoppingList.objects.create(name=f"Copie: {original.name}"[:180], budget_gross=original.budget_gross)
+    ShoppingListItem.objects.bulk_create([
+        ShoppingListItem(shopping_list=duplicate, product_id=item.product_id, quantity=item.quantity, priority=item.priority)
+        for item in original.items.all()
+    ])
+    messages.success(request, "Lista a fost copiată. Poți începe o comandă nouă.")
+    return redirect("comparator:shopping_list_detail", pk=duplicate.pk)
+
+
+@transaction.atomic
 def shopping_list_item_toggle(request, pk):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
+    item = get_object_or_404(ShoppingListItem, pk=pk)
+    shopping_list = get_object_or_404(ShoppingList.objects.select_for_update(), pk=item.shopping_list_id)
+    if shopping_list.archived:
+        raise PermissionDenied("Lista este arhivată.")
     item = get_object_or_404(ShoppingListItem, pk=pk)
     item.purchased = not item.purchased
     item.save(update_fields=["purchased"])
     return redirect("comparator:shopping_list_detail", pk=item.shopping_list_id)
 
 
+@transaction.atomic
 def shopping_list_item_delete(request, pk):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
+    item = get_object_or_404(ShoppingListItem, pk=pk)
+    shopping_list = get_object_or_404(ShoppingList.objects.select_for_update(), pk=item.shopping_list_id)
+    if shopping_list.archived:
+        raise PermissionDenied("Lista este arhivată.")
     item = get_object_or_404(ShoppingListItem, pk=pk)
     list_id = item.shopping_list_id
     item.delete()

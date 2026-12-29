@@ -145,6 +145,8 @@ urlpatterns = [
         staff_member_required(views_inventory.shopping_list_edit),
         name="shopping_list_edit",
     ),
+    path("cumparaturi/<int:pk>/arhiva/", staff_member_required(views_inventory.shopping_list_archive), name="shopping_list_archive"),
+    path("cumparaturi/<int:pk>/copiaza/", staff_member_required(views_inventory.shopping_list_duplicate), name="shopping_list_duplicate"),
     path(
         "cumparaturi/articol/<int:pk>/bifeaza/",
         staff_member_required(views_inventory.shopping_list_item_toggle),

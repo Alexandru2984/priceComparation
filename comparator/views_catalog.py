@@ -8,7 +8,16 @@ from django.http import Http404, HttpResponse, HttpResponseNotAllowed, JsonRespo
 from django.shortcuts import get_object_or_404, redirect, render
 
 from .forms import PriceAlertForm, ProductForm, PurchaseQuoteForm, QuoteToListForm
-from .models import InventoryItem, InvoiceLine, MetroOffer, PriceAlert, Product, ProductCode, ShoppingListItem
+from .models import (
+    InventoryItem,
+    InvoiceLine,
+    MetroOffer,
+    PriceAlert,
+    Product,
+    ProductCode,
+    ShoppingList,
+    ShoppingListItem,
+)
 from .services.barcodes import assign_ean, is_valid_gtin, normalize_barcode
 from .services.exports import build_catalog_csv, build_catalog_xlsx
 from .services.insights import (
@@ -153,10 +162,14 @@ def product_detail(request, pk):
             raise PermissionDenied("Produsul este inactiv.")
         if add_form.is_valid():
             shopping_list = add_form.cleaned_data["shopping_list"]
-            _, created = ShoppingListItem.objects.get_or_create(
-                shopping_list=shopping_list, product=product,
-                defaults={"quantity": add_form.cleaned_data["quantity"]},
-            )
+            with transaction.atomic():
+                shopping_list = get_object_or_404(ShoppingList.objects.select_for_update(), pk=shopping_list.pk)
+                if shopping_list.archived:
+                    raise PermissionDenied("Lista este arhivată.")
+                _, created = ShoppingListItem.objects.get_or_create(
+                    shopping_list=shopping_list, product=product,
+                    defaults={"quantity": add_form.cleaned_data["quantity"]},
+                )
             if created:
                 messages.success(request, "Produsul a fost adăugat în lista de cumpărături.")
             else:

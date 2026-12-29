@@ -424,7 +424,9 @@ class PurchaseQuoteForm(forms.Form):
 
 
 class QuoteToListForm(PurchaseQuoteForm):
-    shopping_list = forms.ModelChoiceField(label="Listă de cumpărături", queryset=ShoppingList.objects.none())
+    shopping_list = forms.ModelChoiceField(
+        label="Listă de cumpărături", queryset=ShoppingList.objects.none(), empty_label="Alege lista"
+    )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
