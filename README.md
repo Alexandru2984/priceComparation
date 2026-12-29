@@ -38,7 +38,7 @@ Pentru o copie criptată în afara VPS-ului folosește [ghidul de backup restic]
 - import inițial XLSX, cu foi separate pentru furnizori, produse și stoc și aplicare idempotentă;
 - marjă netă cu TVA, pierderi estimate și recomandare de preț la raft;
 - raport operațional săptămânal în interfață și Excel, generat automat lunea;
-- export administrativ XLSX cu 12 foi pentru catalog, prețuri, documente, stoc, liste și alerte, filtrabil
+- export administrativ XLSX cu 13 foi pentru catalog, prețuri, documente, stoc, liste și alerte, filtrabil
   după perioadă și protejat împotriva formulelor injectate;
 - scanări METRO automate țintite/complet și coadă pentru abateri mari de preț;
 - MFA cu aplicație TOTP pentru publicare pe internet;
@@ -57,6 +57,11 @@ Pentru o copie criptată în afara VPS-ului folosește [ghidul de backup restic]
 - Period-based financial insights with comparison coverage and supplier cost breakdowns.
 - Shopping list search, pagination, archive, reopen, and duplicate workflows.
 - Responsive grouped navigation and installable application icons.
+- Supplier analysis by period, weighted product cost trends, current and historical reference prices, and Excel export.
+- Advanced inventory with lot allocation and expiry, physical counts, consumption-based coverage, and replenishment thresholds.
+- Operational heartbeat, persistent incidents, backup and queue diagnostics, and optional administrator Web Push notifications.
+
+See [stock, supplier analysis and monitoring](docs/STOCK_SUPPLIER_MONITORING.md) for workflow and deployment configuration.
 
 See the [product roadmap](docs/PRODUCT_ROADMAP.md) for the next implementation stages.
 

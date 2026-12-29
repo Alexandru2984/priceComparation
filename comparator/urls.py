@@ -25,6 +25,7 @@ urlpatterns = [
         name="data_export_download",
     ),
     path("operare/", app_admin_required(views_admin.operations), name="operations"),
+    path("operare/verifica/", app_admin_required(views_admin.operations_check), name="operations_check"),
     path("stare/", staff_member_required(views_admin.readiness), name="readiness"),
     path(
         "rapoarte/saptamanal/",

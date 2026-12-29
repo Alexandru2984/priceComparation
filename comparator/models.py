@@ -1508,3 +1508,45 @@ class StockMovement(models.Model):
 
     def __str__(self):
         return f"{self.inventory_item.product.name}: {self.quantity_delta:+}"
+
+
+class OperationalHeartbeat(models.Model):
+    class State(models.TextChoices):
+        IDLE = "IDLE", "Disponibil"
+        RUNNING = "RUNNING", "În lucru"
+        STOPPED = "STOPPED", "Oprit"
+
+    key = models.CharField(max_length=40, primary_key=True)
+    state = models.CharField(max_length=10, choices=State.choices)
+    job_id = models.PositiveBigIntegerField(null=True, blank=True)
+    last_seen_at = models.DateTimeField(default=timezone.now)
+
+    def __str__(self):
+        return f"{self.key}: {self.get_state_display()}"
+
+
+class OperationalIncident(models.Model):
+    class Severity(models.TextChoices):
+        WARN = "WARN", "Avertisment"
+        ERROR = "ERROR", "Eroare"
+
+    code = models.CharField(max_length=50)
+    title = models.CharField(max_length=120)
+    severity = models.CharField(max_length=5, choices=Severity.choices)
+    detail = models.CharField(max_length=300)
+    opened_at = models.DateTimeField(default=timezone.now)
+    last_seen_at = models.DateTimeField(default=timezone.now)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    last_notification_attempt_at = models.DateTimeField(null=True, blank=True)
+    last_notified_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-opened_at", "-pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["code"], condition=Q(resolved_at__isnull=True),
+                                    name="one_open_operational_incident"),
+        ]
+        indexes = [models.Index(fields=["resolved_at", "severity"], name="operational_open_severity")]
+
+    def __str__(self):
+        return self.title

@@ -1,33 +1,30 @@
 # PriceMatch product roadmap
 
-PriceMatch is a private procurement and inventory application for an independent retailer. The public calculator provides an entry point for visitors while keeping operational prices, invoices, and inventory within the authorized workspace.
+PriceMatch is the private procurement and inventory application for one independent store. It uses the existing authorized accounts, catalog, purchase documents, and stock ledger. The public calculator provides an independent price comparison tool.
 
 ## Implemented product improvements
 
-- Public unit-price and whole-package calculator with instant updates and a server-rendered fallback.
-- Mobile navigation organized around documents, prices, inventory, and account settings.
+- Public unit-price and whole-package calculator, mobile navigation, accessible controls, and installable application assets.
 - Purchase quote per tracked product, with whole-package quantities, volume prices, recent supplier offers, and transfer into a shopping list.
 - Financial dashboard for 7, 30, 90, and 365 days, comparison coverage, actual purchase document filtering, and supplier price differences.
 - Shopping list search, pagination, archiving, reopening, and duplication.
-- Public page metadata, canonical URL, sitemap, robots directives, social preview, and installable application icons.
-- Private requests and uploaded files have more restrictive handling. Spreadsheet and PDF processing have explicit resource limits.
+- Supplier analysis for selected periods and suppliers, with weighted product price evolution, observed purchase costs, current and historical METRO references, price freshness, and Excel export.
+- Advanced stock management with physical counts, tracked lot quantities, expiry alerts, coverage days, configurable lead time and safety stock, and consumption-based replenishment.
+- Operational heartbeat for the OCR worker, incident recording and resolution history, queue/access/backup/disk checks, periodic monitoring, and deduplicated administrator Web Push notifications.
+- Public page metadata, canonical URL, sitemap, robots directives, social preview, and private index exclusion.
+- Restricted request and file handling, resource bounds, and verified backup restoration.
 
-## Next stages
+## Remaining release and improvement stages
 
 | Priority | Feature | Acceptance criteria |
 | --- | --- | --- |
-| P0 | Current production release and MFA enrollment | Test administrator and operator access in staging; require MFA; verify package versions and an isolated restore before rollout. |
-| P0 | Incident response and monitoring | Detect repeated denied logins, worker failure, stalled OCR jobs, irregular exports, and missing backups; send alerts to the service owner. |
-| P1 | Document workflow robustness | Durable job leases and bounded retries; cancel queued requests; serialize document changes against active processing; provide retry reason and progress. |
-| P1 | Purchase analysis and supplier scorecards | Compare historical as-of prices separately from current-reference savings; add supplier delivery, freshness, and price variance metrics; export filtered results. |
-| P1 | Stock intelligence | Sales velocity, stock coverage days, expiry/lot tracking, restock recommendations using lead time and safety stock, and explicit unit conversions in POS imports. |
-| P1 | Alerts and negotiation | Product watchlists, price-drop thresholds, configurable notifications, and exportable negotiation lists. |
-| P1 | Mobile receiving and accessibility | Scan multiple products in sequence; show duplicate detection and receiving progress; cover keyboard navigation, screen readers, and common mobile browsers. |
-| P2 | Import scaling | Move expensive catalog/price list/POS imports and exports to bounded background jobs with preview, progress, cancellation, and idempotent retry. |
-| P2 | External onboarding | If public accounts are desired, design organizations, tenant ownership and memberships before opening registration; test isolation across every query, file, export, and background job. |
-| P2 | Discoverability | Add practical guides for unit price, wholesale packs, VAT and retail margins, with separately indexable public pages and measured engagement. |
-| P2 | Additional integrations | Evaluate authorized supplier feeds and POS connectors; preserve import compatibility and isolate credentials. |
+| P0 | Current production release and MFA enrollment | Test administrator access and recovery in staging, validate dependencies and the two additive migrations, require MFA, and verify an isolated restore before rollout. |
+| P0 | Activate operational monitoring | Enable the dedicated timer using the actual runtime identity, verify the OCR heartbeat and backup cadence, and exercise an administrator notification. |
+| P1 | Document workflow robustness | Durable job leases and bounded retries, cancellation of queued requests, serialized document changes while processing, and precise progress/retry reasons. |
+| P1 | Stock management | Review physical counts and batch allocations regularly. Extend batch workflow using real receiving and expiry data from the store as needed. |
+| P1 | Supplier analysis | Measure delivery performance once actual order and receipt dates are recorded. Review cost variance and negotiation opportunities using the existing report. |
+| P1 | Operational reliability | Verify backup restorations, measure incident detection and recovery time, and exercise the offline incident response procedure. |
 
-### Release criteria
+Each stage preserves existing business data, uses server-side authorization, includes regression coverage, and passes the project checks in an isolated PostgreSQL environment. Production deployment follows staging verification, scoped recovery preparation and the existing infrastructure workflow.
 
-Each stage should preserve existing business data, use role checks at the server, include regression coverage, and pass the project checks in an isolated PostgreSQL environment. Production deployment follows staging verification, scoped recovery preparation and the existing infrastructure workflow.
+See [stock, supplier analysis and monitoring](STOCK_SUPPLIER_MONITORING.md) for the current workflows.
