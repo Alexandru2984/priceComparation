@@ -10,6 +10,7 @@ from . import (
     views_notifications,
     views_purchases,
     views_reports,
+    views_stocktakes,
     views_suppliers,
 )
 from .auth import app_admin_required, staff_member_required
@@ -170,6 +171,10 @@ urlpatterns = [
     path("cumparaturi/<int:pk>/comanda/", staff_member_required(views_purchases.order_create), name="purchase_order_create"),
     path("comenzi/<int:pk>/", staff_member_required(views_purchases.order_detail), name="purchase_order_detail"),
     path("comenzi/<int:pk>/actiune/", staff_member_required(views_purchases.order_action), name="purchase_order_action"),
+    path("stoc/inventare/", staff_member_required(views_stocktakes.stocktake_index), name="stocktake_index"),
+    path("stoc/inventare/<int:pk>/", staff_member_required(views_stocktakes.stocktake_detail), name="stocktake_detail"),
+    path("stoc/inventare/<int:pk>/numara/<int:item_pk>/", staff_member_required(views_stocktakes.stocktake_count), name="stocktake_count"),
+    path("stoc/inventare/<int:pk>/inchide/", app_admin_required(views_stocktakes.stocktake_close), name="stocktake_close"),
     path("stoc/", staff_member_required(views_inventory.inventory_index), name="inventory_index"),
     path("stoc/<int:pk>/", staff_member_required(views_inventory.inventory_item_detail), name="inventory_item_detail"),
     path("stoc/<int:pk>/loturi/adauga/", app_admin_required(views_inventory.inventory_lot_create), name="inventory_lot_create"),

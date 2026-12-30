@@ -15,7 +15,7 @@ from comparator.models import (
     SupplierOffer,
 )
 
-from .inventory import sync_stock_from_line
+from .inventory import lock_invoice_inventory, sync_stock_from_line
 from .matching import apply_match
 from .ocr import extract_text_result, merge_ocr_pages
 from .parser import parse_invoice_text
@@ -165,6 +165,7 @@ def process_invoice(invoice, force_ocr=False, created_by=None):
         details = f" Ollama: {parser_warning}" if parser_warning else ""
         raise ValueError(f"Nu s-au găsit linii de produse. Poți introduce liniile manual.{details}")
 
+    lock_invoice_inventory(invoice)
     delete_derived_metro_offers(invoice)
     invoice.lines.all().delete()
     for data in products:
@@ -212,6 +213,7 @@ def delete_invoice_line(line):
     invoice = line.invoice
     product_id = line.matched_product_id
     was_metro = invoice.supplier.is_metro
+    lock_invoice_inventory(invoice)
     line.delete()
     if was_metro and product_id:
         reconcile_derived_metro_offer(invoice, product_id)
@@ -240,6 +242,7 @@ def delete_invoice(invoice):
                 logger.exception("Could not remove stored invoice file %s", name)
 
     with transaction.atomic():
+        lock_invoice_inventory(invoice)
         delete_derived_metro_offers(invoice)
         invoice.delete()
         transaction.on_commit(remove_stored_files)
@@ -252,10 +255,10 @@ def restore_invoice_revision(revision, created_by=None):
     if snapshot.get("version") != 1 or not isinstance(snapshot.get("lines"), list):
         raise ValueError("Versiunea salvată nu are un format recunoscut.")
     create_invoice_revision(invoice, InvoiceRevision.Reason.RESTORE, created_by=created_by, include_empty=True)
+    product_ids = {item.get("matched_product_id") for item in snapshot["lines"] if item.get("matched_product_id")}
+    lock_invoice_inventory(invoice, product_ids)
     delete_derived_metro_offers(invoice)
     invoice.lines.all().delete()
-
-    product_ids = {item.get("matched_product_id") for item in snapshot["lines"] if item.get("matched_product_id")}
     existing_product_ids = set(Product.objects.filter(pk__in=product_ids).values_list("pk", flat=True))
     restored_lines = []
     for item in snapshot["lines"]:

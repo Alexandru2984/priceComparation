@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Stoc · PriceMatch{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>Stoc și reaprovizionare</h1><p>Consum înregistrat, loturi cu termen de expirare și necesar estimat pentru aprovizionare.</p></div><div class="actions"><a class="button" href="{% url 'comparator:margin_analysis' %}">Analiză marje</a>{% if request.user.is_superuser %}<form method="post" action="{% url 'comparator:inventory_replenishment_create' %}">{% csrf_token %}<input type="hidden" name="days" value="{{ days }}"><button class="button primary">Generează lista de cumpărături</button></form>{% endif %}</div></div>
+<div class="page-head"><div><h1>Stoc și reaprovizionare</h1><p>Consum înregistrat, loturi cu termen de expirare și necesar estimat pentru aprovizionare.</p></div><div class="actions"><a class="button" href="{% url 'comparator:stocktake_index' %}">Inventar fizic</a><a class="button" href="{% url 'comparator:margin_analysis' %}">Analiză marje</a>{% if request.user.is_superuser %}<form method="post" action="{% url 'comparator:inventory_replenishment_create' %}">{% csrf_token %}<input type="hidden" name="days" value="{{ days }}"><button class="button primary">Generează lista de cumpărături</button></form>{% endif %}</div></div>
 <section class="stats compact-stats">
   <article class="{% if low_count %}warn{% endif %}"><strong>{{ low_count }}</strong><span>produse la pragul de reaprovizionare</span></article>
   <article class="{% if expiry_count %}warn{% endif %}"><strong>{{ expiry_count }}</strong><span>produse expirate sau aproape de expirare</span></article>

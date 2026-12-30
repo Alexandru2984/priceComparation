@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block title %}Numără {{ item.product.name }} · PriceMatch{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>{{ item.product.name }}</h1><p>{{ session.name }} · cantitate în {{ item.product.base_unit }}</p></div><a class="button" href="{% url 'comparator:stocktake_detail' session.pk %}">Înapoi la inventar</a></div>
+<section class="panel form-panel"><form method="post">{% csrf_token %}{{ form.snapshot }}<div class="field"><label for="{{ form.counted.id_for_label }}">{{ form.counted.label }}</label>{{ form.counted }}{{ form.counted.errors }}</div><div class="field"><label for="{{ form.note.id_for_label }}">{{ form.note.label }}</label>{{ form.note }}{{ form.note.errors }}</div>{{ form.snapshot.errors }}<button class="button primary">Salvează și continuă scanarea</button></form></section>
+{% endblock %}

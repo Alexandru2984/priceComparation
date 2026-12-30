@@ -31,6 +31,13 @@ def inventory_with_balance(queryset=None):
     )
 
 
+def lock_invoice_inventory(invoice, product_ids=()):
+    receipt_items = StockMovement.objects.filter(invoice_line__invoice=invoice).values("inventory_item_id")
+    list(InventoryItem.objects.select_for_update().filter(
+        Q(pk__in=receipt_items) | Q(product_id__in=product_ids),
+    ).order_by("pk"))
+
+
 @transaction.atomic
 def sync_stock_from_line(line):
     existing = StockMovement.objects.filter(invoice_line=line).first()
@@ -64,6 +71,7 @@ def sync_stock_from_line(line):
 
 @transaction.atomic
 def sync_invoice_stock(invoice):
+    lock_invoice_inventory(invoice, invoice.lines.values("matched_product_id"))
     synced = 0
     for line in invoice.lines.select_related("invoice", "matched_product"):
         if sync_stock_from_line(line):

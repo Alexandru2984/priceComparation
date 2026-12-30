@@ -33,7 +33,7 @@ from .services.documents import (
     upload_fingerprints,
 )
 from .services.insights import current_metro_offers_prefetch
-from .services.inventory import sync_invoice_stock, sync_stock_from_line
+from .services.inventory import lock_invoice_inventory, sync_invoice_stock, sync_stock_from_line
 from .services.invoices import (
     delete_invoice,
     delete_invoice_line,
@@ -442,6 +442,10 @@ def invoice_lines_review(request, pk):
             },
             status=400,
         )
+    lock_invoice_inventory(invoice, {
+        form.cleaned_data["matched_product"].pk for form in formset
+        if form.cleaned_data.get("matched_product")
+    })
     saved = 0
     for form in formset:
         if not form.instance.pk:

@@ -8,6 +8,7 @@ if (root) {
   const codeInput = document.getElementById("barcode-code");
   const result = document.getElementById("barcode-result");
   const product = document.getElementById("barcode-product");
+  const stocktakeUrl = root.dataset.stocktakeUrl;
   const expectedProduct = root.dataset.expectedProduct || "";
   let stream = null;
   let timer = null;
@@ -21,6 +22,12 @@ if (root) {
     });
     const data = await response.json();
     if (data.found) {
+      if (stocktakeUrl) {
+        const destination = new URL(stocktakeUrl, window.location.origin);
+        destination.searchParams.set("product", data.product.id);
+        window.location.assign(destination.href);
+        return;
+      }
       if (expectedProduct && String(data.product.id) !== expectedProduct) {
         result.textContent = `Conflict: codul aparține deja produsului ${data.product.name}. Nu a fost schimbată selecția.`;
         result.className = "barcode-result warning";
@@ -30,7 +37,7 @@ if (root) {
       result.textContent = `Găsit: ${data.product.name}${data.product.brand ? ` · ${data.product.brand}` : ""}`;
       result.className = "barcode-result success";
     } else {
-      result.textContent = expectedProduct
+      result.textContent = stocktakeUrl ? "Cod necunoscut în catalog. Caută după denumire." : expectedProduct
         ? "Cod nou. Va fi atribuit produsului selectat după salvare."
         : "Cod nou. Alege produsul căruia vrei să-i atribui EAN-ul.";
       result.className = "barcode-result warning";
@@ -82,7 +89,8 @@ if (root) {
   stop.addEventListener("click", stopCamera);
   codeInput.addEventListener("change", () => {
     const code = codeInput.value.replace(/\D/g, "");
-    if (code) lookup(code);
+    if (stocktakeUrl && (!/^\d+[\d\s-]*$/.test(codeInput.value) || code.length < 8)) return;
+    if (code) lookup(code).catch(() => { result.textContent = "Căutarea nu a reușit. Încearcă din nou."; });
   });
   window.addEventListener("pagehide", stopCamera);
 }

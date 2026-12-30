@@ -1595,3 +1595,44 @@ class PurchaseReceipt(models.Model):
 
     class Meta:
         ordering = ["received_on", "pk"]
+
+
+class StocktakeSession(models.Model):
+    class Status(models.TextChoices):
+        OPEN = "OPEN", "În numărare"
+        COMPLETED = "COMPLETED", "Aplicat"
+        CANCELED = "CANCELED", "Anulat"
+
+    name = models.CharField(max_length=180)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.OPEN, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="stocktakes")
+    completed_at = models.DateTimeField(null=True, blank=True)
+    completed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="closed_stocktakes")
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+
+    def __str__(self):
+        return self.name
+
+
+class StocktakeLine(models.Model):
+    session = models.ForeignKey(StocktakeSession, on_delete=models.CASCADE, related_name="lines")
+    item = models.ForeignKey(InventoryItem, on_delete=models.PROTECT, related_name="stocktake_lines")
+    expected_quantity = models.DecimalField(max_digits=18, decimal_places=3)
+    counted_quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    counted_at = models.DateTimeField(auto_now=True)
+    note = models.CharField(max_length=180, blank=True)
+    movement = models.OneToOneField(StockMovement, on_delete=models.PROTECT, null=True, blank=True, related_name="stocktake_line")
+
+    class Meta:
+        ordering = ["item__product__name", "pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["session", "item"], name="unique_stocktake_item"),
+            models.CheckConstraint(condition=Q(counted_quantity__gte=0), name="stocktake_count_nonnegative"),
+        ]
+
+    @property
+    def difference(self):
+        return self.counted_quantity - self.expected_quantity
