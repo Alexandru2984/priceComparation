@@ -1550,3 +1550,42 @@ class OperationalIncident(models.Model):
 
     def __str__(self):
         return self.title
+
+
+class PurchaseOrder(models.Model):
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name="purchase_orders")
+    shopping_list = models.ForeignKey(ShoppingList, on_delete=models.SET_NULL, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    expected_on = models.DateField(null=True, blank=True)
+    canceled = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+
+    def __str__(self):
+        return f"Comanda #{self.pk} · {self.supplier}"
+
+
+class PurchaseOrderLine(models.Model):
+    order = models.ForeignKey(PurchaseOrder, on_delete=models.CASCADE, related_name="lines")
+    product = models.ForeignKey(Product, on_delete=models.PROTECT)
+    quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    estimated_total = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+
+    class Meta:
+        ordering = ["product__name", "pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["order", "product"], name="unique_purchase_order_product"),
+            models.CheckConstraint(condition=Q(quantity__gt=0), name="purchase_order_positive_quantity"),
+            models.CheckConstraint(condition=Q(estimated_total__gte=0), name="purchase_order_nonnegative_total"),
+        ]
+
+
+class PurchaseReceipt(models.Model):
+    order = models.ForeignKey(PurchaseOrder, on_delete=models.CASCADE, related_name="receipts")
+    invoice = models.OneToOneField(Invoice, on_delete=models.CASCADE, related_name="purchase_receipt")
+    received_on = models.DateField(default=timezone.localdate)
+
+    class Meta:
+        ordering = ["received_on", "pk"]

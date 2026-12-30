@@ -1,0 +1,134 @@
+from collections import defaultdict
+from decimal import ROUND_CEILING, Decimal
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.db.models import Sum
+from django.utils import timezone
+
+from comparator.models import (
+    Invoice,
+    InvoiceLine,
+    PurchaseOrder,
+    PurchaseOrderLine,
+    PurchaseReceipt,
+    ShoppingList,
+    StockMovement,
+)
+
+from .insights import current_source_options, source_option_prefetches
+from .invoices import prime_invoice_merchandise_totals
+
+
+def remaining_list_items(shopping_list):
+    ordered = {
+        row["product_id"]: row["total"]
+        for row in PurchaseOrderLine.objects.filter(order__shopping_list=shopping_list, order__canceled=False)
+        .values("product_id").annotate(total=Sum("quantity"))
+    }
+    return [
+        (item, item.quantity - ordered.get(item.product_id, Decimal("0")))
+        for item in shopping_list.items.filter(purchased=False).select_related("product")
+        .prefetch_related(*source_option_prefetches("product__"))
+        if item.quantity > ordered.get(item.product_id, Decimal("0"))
+    ]
+
+
+@transaction.atomic
+def create_purchase_order(shopping_list, supplier, item_ids, expected_on=None):
+    shopping_list = ShoppingList.objects.select_for_update().get(pk=shopping_list.pk)
+    if shopping_list.archived:
+        raise ValidationError("Redeschide lista înainte de a crea comenzi.")
+    selected = set(item_ids)
+    available = {item.pk: (item, quantity) for item, quantity in remaining_list_items(shopping_list)}
+    if not selected or not selected <= available.keys():
+        raise ValidationError("Selecția nu mai este disponibilă. Reîncarcă lista de produse.")
+    order = PurchaseOrder.objects.create(
+        shopping_list=shopping_list, supplier=supplier, expected_on=expected_on,
+    )
+    for pk in sorted(selected):
+        item, quantity = available[pk]
+        option = next((
+            option for option in current_source_options(item.product, quantity)
+            if option.get("supplier_id") == supplier.pk or (supplier.is_metro and option["kind"] == "METRO")
+        ), None)
+        if option:
+            quantity = option["package_count"] * option["package_quantity"]
+        line = PurchaseOrderLine(
+            order=order, product=item.product,
+            quantity=quantity.quantize(Decimal("0.001"), rounding=ROUND_CEILING),
+            estimated_total=option["total"].quantize(Decimal("0.01")) if option else None,
+        )
+        line.full_clean()
+        line.save()
+    return order
+
+
+def order_progress(order):
+    receipts = list(order.receipts.select_related("invoice", "invoice__supplier"))
+    quantities = defaultdict(Decimal)
+    received_cost = defaultdict(Decimal)
+    valid_invoice_ids = [
+        receipt.invoice_id for receipt in receipts
+        if receipt.invoice.supplier_id == order.supplier_id and receipt.invoice.receive_into_stock
+        and receipt.invoice.document_type != Invoice.DocumentType.PRICE_LIST
+    ]
+    invoice_lines = {
+        line.pk: line for line in prime_invoice_merchandise_totals(
+            InvoiceLine.objects.filter(invoice_id__in=valid_invoice_ids).select_related("invoice")
+        )
+    }
+    movements = StockMovement.objects.filter(
+        invoice_line__invoice_id__in=valid_invoice_ids, reason=StockMovement.Reason.RECEIPT,
+        invoice_line__needs_review=False,
+    ).select_related("inventory_item__product")
+    # Use the same receipt ledger as inventory; linking an invoice never creates another movement.
+    for movement in movements:
+        product_id = movement.inventory_item.product_id
+        quantities[product_id] += movement.quantity_delta
+        received_cost[product_id] += invoice_lines[movement.invoice_line_id].landed_total_gross
+    products = {movement.inventory_item.product_id: movement.inventory_item.product for movement in movements}
+    rows = []
+    for line in order.lines.select_related("product"):
+        received = quantities.pop(line.product_id, Decimal("0"))
+        rows.append({
+            "line": line, "received": received, "difference": received - line.quantity,
+            "actual_cost": received_cost.get(line.product_id),
+        })
+    complete = bool(rows) and all(row["difference"] >= 0 for row in rows)
+    partial = any(row["received"] > 0 for row in rows)
+    status = (
+        "Anulată" if order.canceled else "Recepționată" if complete else
+        "Parțială" if partial else "Trimisă" if order.sent_at else "Ciornă"
+    )
+    return {
+        "order": order, "rows": rows, "status": status, "complete": complete,
+        "receipts": receipts, "extra": [(products[pk], quantity) for pk, quantity in quantities.items()],
+        "invalid_receipts": len(receipts) - len(valid_invoice_ids),
+        "overdue": bool(order.sent_at and not order.canceled and not complete
+                        and order.expected_on and order.expected_on < timezone.localdate()),
+    }
+
+
+@transaction.atomic
+def link_receipt(order, invoice, received_on):
+    order = PurchaseOrder.objects.select_for_update().get(pk=order.pk)
+    invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
+    if order.canceled or not order.sent_at:
+        raise ValidationError("Comanda trebuie să fie trimisă și activă.")
+    if not timezone.localtime(order.sent_at).date() <= received_on <= timezone.localdate():
+        raise ValidationError("Data recepției trebuie să fie între data trimiterii și astăzi.")
+    if (
+        invoice.supplier_id != order.supplier_id or not invoice.receive_into_stock
+        or invoice.document_type == Invoice.DocumentType.PRICE_LIST
+        or invoice.processing_jobs.filter(status__in=["PENDING", "RUNNING"]).exists()
+        or invoice.lines.filter(needs_review=True).exists()
+        or not StockMovement.objects.filter(
+            invoice_line__invoice=invoice, reason=StockMovement.Reason.RECEIPT,
+            inventory_item__product_id__in=order.lines.values("product_id"),
+        ).exists()
+    ):
+        raise ValidationError("Alege un document verificat, de la același furnizor, recepționat în stoc.")
+    if PurchaseReceipt.objects.filter(invoice=invoice).exists():
+        raise ValidationError("Documentul este deja asociat unei comenzi.")
+    return PurchaseReceipt.objects.create(order=order, invoice=invoice, received_on=received_on)

@@ -8,6 +8,7 @@ from . import (
     views_inventory,
     views_metro,
     views_notifications,
+    views_purchases,
     views_reports,
     views_suppliers,
 )
@@ -165,6 +166,10 @@ urlpatterns = [
         staff_member_required(views_inventory.shopping_list_item_delete),
         name="shopping_list_item_delete",
     ),
+    path("comenzi/", staff_member_required(views_purchases.order_index), name="purchase_order_index"),
+    path("cumparaturi/<int:pk>/comanda/", staff_member_required(views_purchases.order_create), name="purchase_order_create"),
+    path("comenzi/<int:pk>/", staff_member_required(views_purchases.order_detail), name="purchase_order_detail"),
+    path("comenzi/<int:pk>/actiune/", staff_member_required(views_purchases.order_action), name="purchase_order_action"),
     path("stoc/", staff_member_required(views_inventory.inventory_index), name="inventory_index"),
     path("stoc/<int:pk>/", staff_member_required(views_inventory.inventory_item_detail), name="inventory_item_detail"),
     path("stoc/<int:pk>/loturi/adauga/", app_admin_required(views_inventory.inventory_lot_create), name="inventory_lot_create"),
