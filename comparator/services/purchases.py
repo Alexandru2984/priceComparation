@@ -3,7 +3,7 @@ from decimal import ROUND_CEILING, Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import F, Sum
 from django.utils import timezone
 
 from comparator.models import (
@@ -132,3 +132,49 @@ def link_receipt(order, invoice, received_on):
     if PurchaseReceipt.objects.filter(invoice=invoice).exists():
         raise ValidationError("Documentul este deja asociat unei comenzi.")
     return PurchaseReceipt.objects.create(order=order, invoice=invoice, received_on=received_on)
+
+
+def delivery_progress(orders, through=None):
+    """Summarize dated fulfilment for a batch of orders in ledger base units."""
+    orders = list(orders.prefetch_related("lines"))
+    deliveries = defaultdict(lambda: defaultdict(dict))
+    observations = StockMovement.objects.filter(
+        invoice_line__invoice__purchase_receipt__order_id__in=[order.pk for order in orders],
+        invoice_line__invoice__purchase_receipt__received_on__lte=through or timezone.localdate(),
+        reason=StockMovement.Reason.RECEIPT,
+        invoice_line__needs_review=False,
+        invoice_line__invoice__receive_into_stock=True,
+        invoice_line__invoice__supplier_id=F("invoice_line__invoice__purchase_receipt__order__supplier_id"),
+    ).exclude(invoice_line__invoice__document_type=Invoice.DocumentType.PRICE_LIST).values(
+        "invoice_line__invoice__purchase_receipt__order_id",
+        "invoice_line__invoice__purchase_receipt__received_on",
+        "inventory_item__product_id",
+    ).annotate(quantity=Sum("quantity_delta")).order_by()
+    for row in observations:
+        deliveries[row["invoice_line__invoice__purchase_receipt__order_id"]][
+            row["invoice_line__invoice__purchase_receipt__received_on"]
+        ][row["inventory_item__product_id"]] = row["quantity"]
+
+    results = []
+    for order in orders:
+        requested = {line.product_id: line.quantity for line in order.lines.all()}
+        totals = defaultdict(Decimal)
+        completed_on = None
+        first_receipt = None
+        for received_on, quantities in sorted(deliveries[order.pk].items()):
+            for product_id, quantity in quantities.items():
+                if product_id in requested:
+                    totals[product_id] += quantity
+                    if first_receipt is None and quantity > 0:
+                        first_receipt = received_on
+            if requested and all(totals[pk] >= quantity for pk, quantity in requested.items()):
+                completed_on = completed_on or received_on
+        fulfilled = sum(totals[pk] >= quantity for pk, quantity in requested.items())
+        results.append({
+            "order": order, "completed_on": completed_on, "first_receipt": first_receipt,
+            "ordered_lines": len(requested), "fulfilled_lines": fulfilled,
+            "outstanding_quantities": {pk: quantity - totals[pk] for pk, quantity in requested.items() if quantity > totals[pk]},
+            "overdue": bool(order.sent_at and not order.canceled and not completed_on
+                            and order.expected_on and order.expected_on < (through or timezone.localdate())),
+        })
+    return results

@@ -4,6 +4,7 @@ from . import (
     views,
     views_admin,
     views_catalog,
+    views_commercial,
     views_documents,
     views_inventory,
     views_metro,
@@ -50,6 +51,8 @@ urlpatterns = [
         staff_member_required(views_reports.ocr_evaluation),
         name="ocr_evaluation",
     ),
+    path("rapoarte/comercial/", staff_member_required(views_commercial.commercial), name="commercial_report"),
+    path("rapoarte/comercial/export/", staff_member_required(views_commercial.commercial), {"export": True}, name="commercial_report_export"),
     path("furnizori/", staff_member_required(views_suppliers.supplier_list), name="supplier_list"),
     path("furnizori/analiza/", staff_member_required(views_reports.supplier_report), name="supplier_report"),
     path(
