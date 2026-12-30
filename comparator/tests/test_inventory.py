@@ -121,3 +121,17 @@ class InventoryViewTests(TestCase):
 
     def test_inventory_page_loads(self):
         self.assertEqual(self.client.get("/app/stoc/").status_code, 200)
+
+    def test_incompatible_confirmed_line_cannot_create_stock_or_supplier_offer(self):
+        from comparator.services.invoices import sync_supplier_offer_from_line
+
+        product = Product.objects.create(name="Produs unitate", base_unit="L")
+        supplier = Supplier.objects.create(name="Furnizor unitate")
+        invoice = Invoice.objects.create(supplier=supplier, issued_at=date.today(), receive_into_stock=True)
+        line = InvoiceLine.objects.create(
+            invoice=invoice, original_name="Cantitate greșită", quantity=2, base_unit="BUC",
+            unit_price_gross=4, matched_product=product, needs_review=False,
+        )
+        self.assertIsNone(sync_stock_from_line(line))
+        self.assertIsNone(sync_supplier_offer_from_line(line))
+        self.assertFalse(StockMovement.objects.filter(invoice_line=line).exists())

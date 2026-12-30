@@ -21,8 +21,13 @@ from comparator.models import (
     MetroOfferTier,
     PriceAlert,
     Product,
+    PurchaseOrder,
+    PurchaseOrderLine,
+    PurchaseReceipt,
     ShoppingListItem,
     StockMovement,
+    StocktakeLine,
+    StocktakeSession,
     Supplier,
     SupplierOffer,
 )
@@ -296,6 +301,17 @@ def build_complete_data_xlsx(*, start_date=None, end_date=None, include_inactive
         shopping_items = shopping_items.filter(shopping_list__created_at__date__lte=end_date)
         alerts = alerts.filter(created_at__date__lte=end_date)
 
+    orders = PurchaseOrder.objects.select_related("supplier")
+    stocktakes = StocktakeSession.objects.select_related("created_by", "completed_by")
+    if not include_inactive:
+        orders = orders.filter(canceled=False)
+        stocktakes = stocktakes.exclude(status=StocktakeSession.Status.CANCELED)
+    if start_date:
+        orders = orders.filter(created_at__date__gte=start_date)
+        stocktakes = stocktakes.filter(created_at__date__gte=start_date)
+    if end_date:
+        orders = orders.filter(created_at__date__lte=end_date)
+        stocktakes = stocktakes.filter(created_at__date__lte=end_date)
     workbook = Workbook(write_only=True)
     exported_at = timezone.localtime()
     interval = f"{start_date or 'început'} – {end_date or 'prezent'}"
@@ -315,6 +331,8 @@ def build_complete_data_xlsx(*, start_date=None, end_date=None, include_inactive
         ("Loturi stoc", InventoryLot.objects.filter(inventory_item__in=inventory).count()),
         ("Articole în liste", shopping_items.count()),
         ("Alerte", alerts.count()),
+        ("Comenzi furnizori", orders.count()),
+        ("Inventare fizice", stocktakes.count()),
         ("Date excluse", "parole, MFA, abonamente push, text OCR, fișiere și căi locale"),
     ]
     _append_streaming_sheet(workbook, "Rezumat", ["Câmp", "Valoare"], summary_rows)
@@ -429,6 +447,29 @@ def build_complete_data_xlsx(*, start_date=None, end_date=None, include_inactive
             for a in alerts.iterator(chunk_size=2000)
         ),
     )
+    _append_streaming_sheet(workbook, "Comenzi furnizori", [
+        "ID", "Furnizor", "ID listă", "Creată", "Trimisă", "Livrare estimată", "Anulată",
+    ], ((order.pk, order.supplier.name, order.shopping_list_id, order.created_at, order.sent_at,
+         order.expected_on, "Da" if order.canceled else "Nu") for order in orders.iterator(chunk_size=2000)))
+    _append_streaming_sheet(workbook, "Articole comandate", [
+        "ID comandă", "Produs", "Unitate", "Cantitate", "Cost estimat cu TVA",
+    ], ((line.order_id, line.product.name, line.product.base_unit, line.quantity, line.estimated_total)
+        for line in PurchaseOrderLine.objects.filter(order__in=orders).select_related("product").iterator(chunk_size=2000)))
+    _append_streaming_sheet(workbook, "Recepții comenzi", [
+        "ID comandă", "ID document", "Număr document", "Data recepției",
+    ], ((receipt.order_id, receipt.invoice_id, receipt.invoice.number, receipt.received_on)
+        for receipt in PurchaseReceipt.objects.filter(order__in=orders).select_related("invoice").iterator(chunk_size=2000)))
+    _append_streaming_sheet(workbook, "Inventare fizice", [
+        "ID", "Denumire", "Status", "Creat", "Creat de", "Închis", "Închis de",
+    ], ((session.pk, session.name, session.get_status_display(), session.created_at,
+         session.created_by.username if session.created_by_id else "", session.completed_at,
+         session.completed_by.username if session.completed_by_id else "")
+        for session in stocktakes.iterator(chunk_size=2000)))
+    _append_streaming_sheet(workbook, "Numărători inventar", [
+        "ID inventar", "Produs", "Unitate", "Stoc la numărare", "Numărat", "Diferență", "Notă", "Numărat la", "ID mișcare",
+    ], ((line.session_id, line.item.product.name, line.item.product.base_unit, line.expected_quantity,
+         line.counted_quantity, line.difference, line.note, line.counted_at, line.movement_id)
+        for line in StocktakeLine.objects.filter(session__in=stocktakes).select_related("item__product").iterator(chunk_size=2000)))
     output = io.BytesIO()
     workbook.save(output)
     return output.getvalue()

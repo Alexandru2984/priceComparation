@@ -66,9 +66,11 @@ def stocktake_detail(request, pk):
     balances = {
         item.pk: item.current_quantity for item in inventory_with_balance(InventoryItem.objects.filter(pk__in=[line.item_id for line in lines]))
     } if session.status == StocktakeSession.Status.OPEN else {}
+    rows = [(line, line.item_id in balances and balances[line.item_id] != line.expected_quantity) for line in lines]
+    page = Paginator(rows, 40).get_page(request.GET.get("page"))
     return render(request, "comparator/stocktake_detail.html", {
-        "session": session, "query": query, "candidates": candidates[:30],
-        "rows": [(line, line.item_id in balances and balances[line.item_id] != line.expected_quantity) for line in lines],
+        "session": session, "page_obj": page, "query": query, "candidates": candidates[:30],
+        "rows": page,
         "counted_count": len(lines), "difference_count": sum(bool(line.difference) for line in lines),
         "has_conflict": any(balances.get(line.item_id, line.expected_quantity) != line.expected_quantity for line in lines),
     })
@@ -121,4 +123,18 @@ def stocktake_close(request, pk):
         messages.success(request, "Inventarul a fost anulat.")
     else:
         messages.error(request, "Acțiune indisponibilă.")
+    return redirect("comparator:stocktake_detail", pk=pk)
+
+
+
+@require_POST
+@transaction.atomic
+def stocktake_remove(request, pk, line_pk):
+    session = get_object_or_404(StocktakeSession.objects.select_for_update(), pk=pk)
+    if session.status != StocktakeSession.Status.OPEN:
+        messages.error(request, "Inventarul a fost deja închis.")
+    else:
+        line = get_object_or_404(session.lines, pk=line_pk)
+        line.delete()
+        messages.success(request, "Numărătoarea a fost eliminată.")
     return redirect("comparator:stocktake_detail", pk=pk)

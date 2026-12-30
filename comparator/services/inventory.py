@@ -46,6 +46,7 @@ def sync_stock_from_line(line):
         and line.invoice.document_type != Invoice.DocumentType.PRICE_LIST
         and not line.needs_review
         and bool(line.matched_product_id)
+        and line.base_unit == line.matched_product.base_unit
     )
     if not should_receive:
         if existing:
@@ -83,8 +84,17 @@ def sync_invoice_stock(invoice):
 
 @transaction.atomic
 def create_replenishment_list(name=None, *, days=30):
+    from .purchases import incoming_purchase_quantities
+
+    incoming = incoming_purchase_quantities()
     rows = inventory_intelligence(inventory_with_balance(InventoryItem.objects.filter(active=True)), days)
-    needed = [(row["item"], row["required"]) for row in rows if row["required"] and row["required"] > 0]
+    needed = []
+    for row in rows:
+        item = row["item"]
+        quantity = row["required"] - incoming[item.product_id]
+        if quantity > 0 and not row["allocation_conflict"]:
+            precision = Decimal("1") if item.product.base_unit == BaseUnit.PIECE else Decimal("0.001")
+            needed.append((item, quantity.quantize(precision, rounding=ROUND_CEILING)))
     if not needed:
         return None
     shopping_list = ShoppingList.objects.create(

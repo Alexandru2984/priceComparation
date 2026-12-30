@@ -29,6 +29,7 @@ from .services.documents import (
     add_document_pages,
     delete_document_page,
     duplicate_document_ids,
+    lock_document_fingerprints,
     move_document_page,
     upload_fingerprints,
 )
@@ -147,15 +148,23 @@ def invoice_create(request):
     form = InvoiceForm(request.POST or None, request.FILES or None)
     if form.is_valid():
         fingerprints = upload_fingerprints(form.cleaned_data["uploads"])
-        duplicates = duplicate_document_ids(fingerprints)
-        if duplicates and not form.cleaned_data["allow_duplicate"]:
-            form.add_error(None, "Fișierele există pe documentele #" + ", #".join(map(str, sorted(duplicates))) + ". Confirmă dacă încărcarea este intenționată.")
+        try:
+            with transaction.atomic():
+                lock_document_fingerprints(fingerprints)
+                duplicates = duplicate_document_ids(fingerprints)
+                if duplicates and not form.cleaned_data["allow_duplicate"]:
+                    references = ", #".join(map(str, sorted(duplicates)[:20]))
+                    raise ValidationError(
+                        f"Fișierele există pe documentele #{references}. Selectează din nou fișierele "
+                        "și confirmă dacă încărcarea este intenționată."
+                    )
+                invoice = form.save()
+                if fingerprints:
+                    add_document_pages(invoice, form.cleaned_data["uploads"], allow_duplicate=form.cleaned_data["allow_duplicate"])
+                    Invoice.objects.filter(pk=invoice.pk).update(processing_error="")
+        except ValidationError as exc:
+            form.add_error(None, exc)
             return render(request, "comparator/invoice_form.html", {"form": form})
-        with transaction.atomic():
-            invoice = form.save()
-            if fingerprints:
-                add_document_pages(invoice, form.cleaned_data["uploads"], allow_duplicate=True)
-                Invoice.objects.filter(pk=invoice.pk).update(processing_error="")
         has_files = invoice.document or invoice.pages.exists()
         if form.cleaned_data["process_now"] and (has_files or invoice.ocr_text.strip()):
             enqueue_document(invoice, requested_by=request.user)
@@ -198,6 +207,8 @@ def invoice_detail(request, pk):
             "processing_job": invoice.processing_jobs.first(),
             "duplicate_documents": duplicates,
             "repeated_pages": repeated_pages,
+            "review_line_count": sum(line.needs_review for line in comparison_lines),
+            "warning_line_count": sum(bool(line.data_warnings) for line in comparison_lines),
         },
     )
 
@@ -283,6 +294,7 @@ def invoice_pages_add(request, pk):
         messages.error(request, errors or "Fișierele nu sunt valide.")
         return redirect("comparator:invoice_detail", pk=pk)
     try:
+        ensure_document_editable(invoice)
         added = add_document_pages(invoice, form.cleaned_data["uploads"], allow_duplicate=form.cleaned_data["allow_duplicate"])
     except ValidationError as exc:
         messages.error(request, " ".join(exc.messages))
@@ -296,6 +308,7 @@ def document_page_delete(request, pk):
         return HttpResponseNotAllowed(["POST"])
     page = get_object_or_404(DocumentPage, pk=pk)
     try:
+        ensure_document_editable(page.invoice)
         invoice_id = delete_document_page(page)
     except ValidationError as exc:
         messages.error(request, exc.message)
@@ -309,6 +322,7 @@ def document_page_move(request, pk):
         return HttpResponseNotAllowed(["POST"])
     page = get_object_or_404(DocumentPage, pk=pk)
     try:
+        ensure_document_editable(page.invoice)
         invoice_id, moved = move_document_page(page, request.POST.get("direction", ""))
     except ValidationError as exc:
         messages.error(request, " ".join(exc.messages))
@@ -322,6 +336,10 @@ def document_page_move(request, pk):
 def invoice_process(request, pk):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
+    invoice = get_object_or_404(Invoice, pk=pk)
+    if invoice.processing_jobs.filter(status__in=["PENDING", "RUNNING"]).exists():
+        messages.info(request, "Documentul are deja un job activ.")
+        return redirect("comparator:invoice_detail", pk=pk)
     invoice = get_object_or_404(Invoice.objects.select_for_update(), pk=pk)
     if invoice.lines.exists() and request.POST.get("confirm_replace") != "1":
         return render(request, "comparator/invoice_confirm_reprocess.html", {"invoice": invoice})
@@ -342,6 +360,8 @@ def invoice_job_cancel(request, pk, job_pk):
         return HttpResponseNotAllowed(["POST"])
     invoice = get_object_or_404(Invoice, pk=pk)
     try:
+        if not invoice.processing_jobs.filter(pk=job_pk, status=DocumentProcessingJob.Status.PENDING).exists():
+            raise ValidationError("Doar o procesare în așteptare poate fi anulată.")
         cancel_document_job(invoice, job_pk)
     except ValidationError as exc:
         messages.error(request, exc.message)
@@ -383,8 +403,7 @@ def _save_line(form, invoice=None):
             line.match_corrected = bool(best_candidate_id)
     else:
         apply_match(line)
-    if user_confirmed:
-        line.needs_review = False
+    line.needs_review = not user_confirmed
     if line.invoice.supplier.is_metro and not line.needs_review and not line.matched_product_id:
         line.matched_product, _ = Product.objects.get_or_create(
             name=line.original_name.strip(),
@@ -469,7 +488,7 @@ def line_create(request, pk):
     invoice = _locked_edit_invoice(request, pk)
     if invoice is None:
         return redirect("comparator:invoice_detail", pk=pk)
-    form = InvoiceLineForm(request.POST or None)
+    form = InvoiceLineForm(request.POST or None, instance=InvoiceLine(invoice=invoice))
     if form.is_valid():
         _, metro_offer = _save_line(form, invoice)
         message = "Linia a fost adăugată."

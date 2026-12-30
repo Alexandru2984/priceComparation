@@ -20,13 +20,13 @@
   <td>{% if row.daily_sales != None %}{{ row.daily_sales|floatformat:2 }}{% else %}—{% endif %}</td>
   <td>{% if row.coverage_days != None %}{{ row.coverage_days|floatformat:1 }} zile{% else %}—{% endif %}</td>
   <td>{{ row.reorder_point|floatformat:-3 }}<small>Țintă {{ row.suggested_target|floatformat:-3 }}</small></td>
-  <td>{% if row.allocation_conflict %}<span class="badge review">Reconciliere</span>{% elif row.required %}<strong>{{ row.required|floatformat:-3 }}</strong>{% else %}—{% endif %}</td>
+  <td>{% if row.allocation_conflict %}<span class="badge review">Reconciliere</span>{% elif row.uncovered %}<strong>{{ row.uncovered|floatformat:-3 }}</strong>{% else %}—{% endif %}{% if row.incoming %}<small>{{ row.incoming|floatformat:-3 }} în comenzi trimise</small>{% endif %}</td>
   <td>{% if row.expired %}<span class="badge error">{{ row.expired|floatformat:-3 }} expirate</span>{% endif %}{% if row.expiring %}<small>{{ row.expiring|floatformat:-3 }} în 7 zile</small>{% endif %}{% if row.next_expiry %}<small>{{ row.next_expiry|date:"d.m.Y" }}</small>{% else %}—{% endif %}</td>
   <td class="row-actions"><a href="{% url 'comparator:inventory_item_detail' row.item.pk %}">Detalii</a>{% if request.user.is_superuser %}<a href="{% url 'comparator:stock_movement_create' row.item.pk %}">Mișcare</a>{% endif %}</td>
 </tr>{% empty %}<tr><td colspan="8" class="empty">Niciun produs pentru filtrul ales.</td></tr>{% endfor %}
 </tbody></table></section>
 {% include "comparator/partials/pagination.html" %}
-<p class="muted">Acoperirea folosește vânzările consemnate în perioada aleasă. Lista de aprovizionare folosește perioada aleasă pentru toate produsele active; produsele cu alocări neconcordante necesită verificare.</p>
+<p class="muted">Acoperirea folosește vânzările consemnate în perioada aleasă. Lista de aprovizionare scade cantitățile deja comandate și exclude produsele cu alocări neconcordante.</p>
 {% if request.user.is_superuser %}<details class="panel form-panel wide"{% if form.errors %} open{% endif %}><summary><strong>Adaugă sau actualizează politica de stoc</strong></summary><form method="post">{% csrf_token %}{% include "comparator/partials/form_fields.html" %}<div class="form-actions"><button class="button primary">Salvează</button></div></form></details>{% endif %}
 {% if recent_movements %}<section class="panel quality-panel"><div class="panel-head"><h2>Mișcări recente</h2></div><div class="list">{% for movement in recent_movements %}<div class="list-row"><div><a href="{% url 'comparator:inventory_item_detail' movement.inventory_item_id %}"><strong>{{ movement.inventory_item.product.name }}</strong></a><small>{{ movement.get_reason_display }} · {{ movement.created_at|date:"d.m.Y H:i" }}{% if movement.lot %} · lot {{ movement.lot.code }}{% endif %}{% if movement.note %} · {{ movement.note }}{% endif %}</small></div><span class="money {% if movement.quantity_delta < 0 %}mai_scump{% else %}mai_ieftin{% endif %}">{{ movement.quantity_delta|floatformat:-3 }} {{ movement.inventory_item.product.base_unit }}</span></div>{% endfor %}</div></section>{% endif %}
 {% endblock %}

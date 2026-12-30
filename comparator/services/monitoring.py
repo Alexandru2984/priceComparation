@@ -30,6 +30,7 @@ MONITOR_KEY = "monitor"
 EXPORT_VIEWS = [
     "comparator:data_export_download", "comparator:catalog_export",
     "comparator:weekly_report_export", "comparator:supplier_report_export",
+    "comparator:commercial_report_export", "comparator:purchase_order_export",
 ]
 
 

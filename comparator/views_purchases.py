@@ -1,13 +1,18 @@
+from io import BytesIO
+
 from django import forms
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_POST, require_safe
+from openpyxl import Workbook
 
-from .models import Invoice, PurchaseOrder, ShoppingList, Supplier
+from .models import Invoice, PurchaseOrder, ShoppingList, StockMovement, Supplier
+from .services.exports import _append_streaming_sheet
 from .services.purchases import (
     create_purchase_order,
     delivery_progress,
@@ -25,7 +30,9 @@ class OrderReceiptForm(forms.Form):
         super().__init__(*args, **kwargs)
         self.fields["invoice"].queryset = Invoice.objects.filter(
             supplier=order.supplier, receive_into_stock=True, purchase_receipt__isnull=True,
-        ).exclude(document_type=Invoice.DocumentType.PRICE_LIST).order_by("-issued_at", "-pk")
+            lines__stock_movement__reason=StockMovement.Reason.RECEIPT,
+            lines__stock_movement__inventory_item__product_id__in=order.lines.values("product_id"),
+        ).exclude(document_type=Invoice.DocumentType.PRICE_LIST).exclude(lines__needs_review=True).distinct().order_by("-issued_at", "-pk")
         self.fields["received_on"].initial = timezone.localdate()
 
 
@@ -124,3 +131,24 @@ def order_action(request, pk):
     else:
         messages.error(request, "Acțiunea nu este disponibilă pentru această comandă.")
     return redirect("comparator:purchase_order_detail", pk=pk)
+
+
+
+@require_safe
+def order_export(request, pk):
+    order = get_object_or_404(PurchaseOrder.objects.select_related("supplier"), pk=pk)
+    workbook = Workbook(write_only=True)
+    _append_streaming_sheet(workbook, "Comandă", ["Câmp", "Valoare"], [
+        ("Comandă", order.pk), ("Furnizor", order.supplier.name),
+        ("Creată", order.created_at), ("Trimisă", order.sent_at),
+        ("Livrare estimată", order.expected_on), ("Anulată", "Da" if order.canceled else "Nu"),
+    ])
+    _append_streaming_sheet(workbook, "Produse", ["Produs", "EAN", "Cantitate", "Unitate", "Estimare cu TVA"], (
+        (line.product.name, line.product.ean, line.quantity, line.product.base_unit, line.estimated_total)
+        for line in order.lines.select_related("product")
+    ))
+    content = BytesIO()
+    workbook.save(content)
+    response = HttpResponse(content.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    response["Content-Disposition"] = f'attachment; filename="comanda-{order.pk}.xlsx"'
+    return response

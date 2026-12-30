@@ -234,3 +234,97 @@ progress { display: block; width: 100%; height: 7px; margin-top: 10px; accent-co
 .daily-card .list-row:focus-visible {
     background: var(--green2);
 }
+
+.daily-card .form-actions {
+    margin-top: 0;
+    padding: 12px;
+}
+.purchase-order-form .field:has(#id_products) {
+    grid-column: 1 / -1;
+}
+.purchase-order-form #id_products label {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    min-height: 44px;
+    padding: .5rem;
+    border-bottom: 1px solid var(--line);
+    cursor: pointer;
+}
+.purchase-order-form #id_products input[type="checkbox"] {
+    flex: none;
+    width: 1.15rem;
+    height: 1.15rem;
+    accent-color: var(--green);
+}
+.stocktake-scanner video[hidden] {
+    display: none;
+}
+@media (max-width: 600px) {
+    .daily-summary {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: .5rem;
+    }
+    .daily-summary article {
+        padding: .75rem;
+    }
+    .daily-summary span {
+        font-size: .78rem;
+    }
+    .mobile-operation-table,
+    .mobile-operation-table tbody {
+        display: block;
+        width: 100%;
+        min-width: 0;
+    }
+    .mobile-operation-table thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+    .mobile-operation-table tbody tr {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        padding: .75rem;
+        border-bottom: 1px solid var(--line);
+    }
+    .mobile-operation-table td {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        overflow-wrap: anywhere;
+        border: 0;
+        padding: .5rem;
+    }
+    .mobile-operation-table td:first-child,
+    .mobile-operation-table td.empty,
+    .mobile-operation-table .mobile-operation-actions {
+        grid-column: 1 / -1;
+        min-width: 0;
+    }
+    .mobile-operation-table td[data-label]::before {
+        content: attr(data-label);
+        font-size: .75rem;
+        color: var(--muted);
+        font-weight: 600;
+    }
+    .mobile-operation-table .mobile-operation-actions {
+        flex-direction: row;
+        flex-wrap: wrap;
+        gap: .5rem;
+    }
+    .mobile-operation-table .mobile-operation-actions:empty {
+        display: none;
+    }
+}
+
+
+.match-candidate {
+    margin: .25rem 0;
+    max-width: 100%;
+    white-space: normal;
+    text-align: left;
+}

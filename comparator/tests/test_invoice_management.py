@@ -197,3 +197,19 @@ class InvoiceManagementTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertFalse(MetroOffer.objects.filter(product=old_product).exists())
         self.assertTrue(MetroOffer.objects.filter(product=new_product).exists())
+
+    def test_confirmed_line_requires_product_with_matching_base_unit(self):
+        invoice = Invoice.objects.create(supplier=self.supplier, issued_at=date.today(), receive_into_stock=True)
+        product = Product.objects.create(name="Lapte", base_unit="L")
+        form_data = {
+            "original_name": "Lapte", "quantity": "2", "units_per_package": "1",
+            "unit_size": "1", "base_unit": "BUC", "unit_price_gross": "4", "vat_rate": "0",
+        }
+        url = f"/app/facturi/{invoice.pk}/linie/adauga/"
+        self.assertContains(self.client.post(url, form_data), "Alege produsul înainte de confirmarea liniei.")
+        self.assertContains(self.client.post(url, {**form_data, "matched_product": product.pk}),
+                            "Unitatea produsului trebuie să coincidă")
+        self.assertFalse(invoice.lines.exists())
+        response = self.client.post(url, {**form_data, "base_unit": "L", "matched_product": product.pk})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(product.inventory.current_quantity, Decimal("2"))

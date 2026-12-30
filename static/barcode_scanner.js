@@ -13,6 +13,7 @@ if (root) {
   let stream = null;
   let timer = null;
   let detector = null;
+  let detecting = false;
 
   const lookup = async (code) => {
     codeInput.value = code;
@@ -44,15 +45,16 @@ if (root) {
     }
   };
 
-  const stopCamera = () => {
+  const stopCamera = (message = "Camera este oprită.") => {
     if (timer) window.clearInterval(timer);
     if (stream) stream.getTracks().forEach((track) => track.stop());
     timer = null;
     stream = null;
     video.srcObject = null;
+    if (stocktakeUrl) video.hidden = true;
     start.disabled = false;
     stop.disabled = true;
-    status.textContent = "Camera este oprită.";
+    status.textContent = typeof message === "string" ? message : "Camera este oprită.";
   };
 
   start.addEventListener("click", async () => {
@@ -60,29 +62,35 @@ if (root) {
       status.textContent = "Browserul nu oferă BarcodeDetector. Introdu codul manual sau folosește Chrome pe Android.";
       return;
     }
+    start.disabled = true;
     try {
       detector = new BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e", "itf"] });
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
       video.srcObject = stream;
+      video.hidden = false;
       await video.play();
       start.disabled = true;
       stop.disabled = false;
       status.textContent = "Caut un cod de bare…";
       timer = window.setInterval(async () => {
+        if (detecting || !stream) return;
+        detecting = true;
         try {
           const codes = await detector.detect(video);
-          if (codes.length) {
+          if (codes.length && stream) {
+            stopCamera(`Cod citit: ${codes[0].rawValue}`);
             await lookup(codes[0].rawValue);
-            status.textContent = `Cod citit: ${codes[0].rawValue}`;
-            stopCamera();
           }
         } catch (_) {
-          status.textContent = "Camera pornește; ține codul nemișcat și bine luminat.";
+          status.textContent = stream
+            ? "Camera pornește; ține codul nemișcat și bine luminat."
+            : "Căutarea nu a reușit. Încearcă din nou.";
+        } finally {
+          detecting = false;
         }
       }, 650);
     } catch (error) {
-      status.textContent = `Camera nu poate fi pornită: ${error.message}`;
-      stopCamera();
+      stopCamera(`Camera nu poate fi pornită: ${error.message}`);
     }
   });
 

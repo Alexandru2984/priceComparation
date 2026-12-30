@@ -50,7 +50,10 @@ class StocktakeTests(TestCase):
     def test_operator_scans_and_counts_but_admin_applies(self):
         self.client.force_login(self.operator)
         detail = f"/app/stoc/inventare/{self.session.pk}/"
-        self.assertContains(self.client.get(detail, {"q": self.product.ean}), self.product.name)
+        page = self.client.get(detail, {"q": self.product.ean})
+        self.assertContains(page, self.product.name)
+        self.assertIn("camera=(self)", page["Permissions-Policy"])
+        self.assertIn("camera=()", self.client.get("/app/stoc/")["Permissions-Policy"])
         response = self.client.get(detail, {"product": self.product.pk})
         self.assertEqual(response.status_code, 302)
         count_url = response["Location"]

@@ -2,5 +2,5 @@
 {% block title %}Comandă nouă · PriceMatch{% endblock %}
 {% block content %}
 <div class="page-head"><div><h1>Comandă nouă</h1><p>{{ shopping_list.name }} · selectează furnizorul și produsele rămase. Cantitățile sunt rotunjite la pachete întregi când există un preț curent.</p></div><a class="button" href="{% url 'comparator:shopping_list_detail' shopping_list.pk %}">Înapoi la listă</a></div>
-<section class="panel form-panel wide"><form method="post">{% csrf_token %}{% include "comparator/partials/form_fields.html" %}<div class="form-actions"><button class="button primary">Creează comanda</button></div></form></section>
+<section class="panel form-panel wide purchase-order-form"><form method="post">{% csrf_token %}{% include "comparator/partials/form_fields.html" %}<div class="form-actions"><button class="button primary">Creează comanda</button></div></form></section>
 {% endblock %}

@@ -41,6 +41,7 @@ from .services.inventory import (
     record_stock_movement,
     release_inventory_lot,
 )
+from .services.purchases import incoming_purchase_quantities
 from .services.sales_imports import apply_sales_import, parse_sales_file
 
 
@@ -203,11 +204,15 @@ def inventory_index(request):
     if query:
         stock = stock.filter(Q(product__name__icontains=query) | Q(product__ean__icontains=query))
     rows = inventory_intelligence(inventory_with_balance(stock), days)
+    incoming = incoming_purchase_quantities()
+    for row in rows:
+        row["incoming"] = incoming[row["item"].product_id]
+        row["uncovered"] = max(row["required"] - row["incoming"], Decimal("0"))
     low_count = sum(row["needs_reorder"] for row in rows)
     expiry_count = sum(bool(row["expired"] or row["expiring"]) for row in rows)
     conflict_count = sum(row["allocation_conflict"] for row in rows)
     if status == "reorder":
-        rows = [row for row in rows if row["needs_reorder"]]
+        rows = [row for row in rows if row["uncovered"] > 0 and not row["allocation_conflict"]]
     elif status == "expiry":
         rows = [row for row in rows if row["expired"] or row["expiring"]]
     elif status == "conflict":

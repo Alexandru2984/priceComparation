@@ -3,7 +3,7 @@ from decimal import ROUND_CEILING, Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import F, Sum
+from django.db.models import F, Q, Sum
 from django.utils import timezone
 
 from comparator.models import (
@@ -59,7 +59,10 @@ def create_purchase_order(shopping_list, supplier, item_ids, expected_on=None):
             quantity=quantity.quantize(Decimal("0.001"), rounding=ROUND_CEILING),
             estimated_total=option["total"].quantize(Decimal("0.01")) if option else None,
         )
-        line.full_clean()
+        try:
+            line.full_clean()
+        except ValidationError as exc:
+            raise ValidationError(exc.messages) from exc
         line.save()
     return order
 
@@ -81,12 +84,15 @@ def order_progress(order):
     movements = StockMovement.objects.filter(
         invoice_line__invoice_id__in=valid_invoice_ids, reason=StockMovement.Reason.RECEIPT,
         invoice_line__needs_review=False,
-    ).select_related("inventory_item__product")
+        invoice_line__base_unit=F("inventory_item__product__base_unit"),
+        invoice_line__matched_product_id=F("inventory_item__product_id"),
+    ).select_related("inventory_item__product", "invoice_line__invoice")
     # Use the same receipt ledger as inventory; linking an invoice never creates another movement.
     for movement in movements:
         product_id = movement.inventory_item.product_id
         quantities[product_id] += movement.quantity_delta
-        received_cost[product_id] += invoice_lines[movement.invoice_line_id].landed_total_gross
+        source_line = invoice_lines.get(movement.invoice_line_id, movement.invoice_line)
+        received_cost[product_id] += source_line.landed_total_gross
     products = {movement.inventory_item.product_id: movement.inventory_item.product for movement in movements}
     rows = []
     for line in order.lines.select_related("product"):
@@ -122,10 +128,14 @@ def link_receipt(order, invoice, received_on):
         invoice.supplier_id != order.supplier_id or not invoice.receive_into_stock
         or invoice.document_type == Invoice.DocumentType.PRICE_LIST
         or invoice.processing_jobs.filter(status__in=["PENDING", "RUNNING"]).exists()
-        or invoice.lines.filter(needs_review=True).exists()
+        or invoice.lines.filter(
+            Q(needs_review=True) | Q(matched_product__isnull=True) | ~Q(base_unit=F("matched_product__base_unit"))
+        ).exists()
         or not StockMovement.objects.filter(
             invoice_line__invoice=invoice, reason=StockMovement.Reason.RECEIPT,
             inventory_item__product_id__in=order.lines.values("product_id"),
+            invoice_line__base_unit=F("inventory_item__product__base_unit"),
+            invoice_line__matched_product_id=F("inventory_item__product_id"),
         ).exists()
     ):
         raise ValidationError("Alege un document verificat, de la același furnizor, recepționat în stoc.")
@@ -143,6 +153,8 @@ def delivery_progress(orders, through=None):
         invoice_line__invoice__purchase_receipt__received_on__lte=through or timezone.localdate(),
         reason=StockMovement.Reason.RECEIPT,
         invoice_line__needs_review=False,
+        invoice_line__base_unit=F("inventory_item__product__base_unit"),
+        invoice_line__matched_product_id=F("inventory_item__product_id"),
         invoice_line__invoice__receive_into_stock=True,
         invoice_line__invoice__supplier_id=F("invoice_line__invoice__purchase_receipt__order__supplier_id"),
     ).exclude(invoice_line__invoice__document_type=Invoice.DocumentType.PRICE_LIST).values(
@@ -178,3 +190,12 @@ def delivery_progress(orders, through=None):
                             and order.expected_on and order.expected_on < (through or timezone.localdate())),
         })
     return results
+
+
+def incoming_purchase_quantities():
+    quantities = defaultdict(Decimal)
+    orders = PurchaseOrder.objects.filter(canceled=False, sent_at__isnull=False)
+    for delivery in delivery_progress(orders):
+        for product_id, quantity in delivery["outstanding_quantities"].items():
+            quantities[product_id] += quantity
+    return quantities

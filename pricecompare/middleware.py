@@ -48,7 +48,7 @@ class ActivityAuditMiddleware:
     AUDITED_READ_VIEWS = {
         "comparator:data_export_download", "comparator:invoice_file_download",
         "comparator:document_page_download", "comparator:catalog_export", "comparator:weekly_report_export",
-        "comparator:supplier_report_export",
+        "comparator:supplier_report_export", "comparator:commercial_report_export", "comparator:purchase_order_export",
     }
 
     def __init__(self, get_response):
@@ -101,7 +101,9 @@ class SecurityHeadersMiddleware:
             "object-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data:; font-src 'self'; connect-src 'self'",
         )
-        camera = "(self)" if request.path == "/app/catalog/scaneaza-ean/" else "()"
+        camera_views = {"comparator:barcode_scanner", "comparator:stocktake_detail"}
+        resolver = getattr(request, "resolver_match", None)
+        camera = "(self)" if resolver and resolver.view_name in camera_views else "()"
         response.setdefault(
             "Permissions-Policy", f"camera={camera}, microphone=(), geolocation=(), payment=()"
         )

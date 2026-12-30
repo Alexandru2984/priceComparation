@@ -10,6 +10,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from .forms import PriceAlertForm, ProductForm, PurchaseQuoteForm, QuoteToListForm
 from .models import (
     InventoryItem,
+    Invoice,
     InvoiceLine,
     MetroOffer,
     PriceAlert,
@@ -28,6 +29,7 @@ from .services.insights import (
 )
 from .services.inventory import inventory_with_balance
 from .services.invoices import sync_supplier_offer_from_line
+from .services.processing_queue import ensure_document_editable
 
 
 def _page_query(request):
@@ -293,9 +295,18 @@ def barcode_assign(request):
                     .first()
                 )
                 if line:
-                    line.ean = code
-                    line.save(update_fields=["ean"])
-                    sync_supplier_offer_from_line(line)
+                    try:
+                        with transaction.atomic():
+                            ensure_document_editable(line.invoice)
+                            invoice = Invoice.objects.select_for_update().get(pk=line.invoice_id)
+                            ensure_document_editable(invoice)
+                            line = InvoiceLine.objects.get(pk=line.pk, matched_product=product)
+                            line.ean = code
+                            line.save(update_fields=["ean"])
+                            sync_supplier_offer_from_line(line)
+                    except (ValidationError, InvoiceLine.DoesNotExist, Invoice.DoesNotExist):
+                        messages.warning(request, "Codul rămâne asociat produsului. Documentul s-a modificat; verifică linia.")
+                        return redirect("comparator:product_detail", pk=product.pk)
                     messages.success(request, "Codul a fost memorat și pentru furnizorul documentului.")
                     return redirect("comparator:invoice_detail", pk=line.invoice_id)
             return redirect("comparator:product_detail", pk=product.pk)

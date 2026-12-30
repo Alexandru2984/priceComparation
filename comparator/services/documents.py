@@ -2,7 +2,7 @@ import hashlib
 import logging
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import connection, transaction
 
 from comparator.models import DocumentPage, Invoice
 from comparator.validators import MAX_DOCUMENT_PAGES, MAX_DOCUMENT_TOTAL_SIZE
@@ -48,6 +48,16 @@ def upload_fingerprints(uploads):
     return fingerprints
 
 
+def lock_document_fingerprints(fingerprints):
+    # Serialize identical uploads across web workers while permitting deliberate
+    # duplicates. Sort the locks so overlapping multi-page uploads cannot deadlock.
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            for fingerprint in sorted(set(fingerprints)):
+                key = int.from_bytes(bytes.fromhex(fingerprint)[:8], "big", signed=True)
+                cursor.execute("SELECT pg_advisory_xact_lock(%s)", [key])
+
+
 def duplicate_document_ids(fingerprints, invoice_id=None):
     hashes = set(fingerprints) - {""}
     if not hashes:
@@ -67,6 +77,7 @@ def add_document_pages(invoice, uploads, *, allow_duplicate=False):
             invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
             ensure_document_editable(invoice)
             fingerprints = upload_fingerprints(uploads)
+            lock_document_fingerprints(fingerprints)
             if not allow_duplicate and duplicate_document_ids(fingerprints, invoice.pk):
                 raise ValidationError("Fișierul există deja pe alt document. Confirmă încărcarea duplicatului dacă este intenționată.")
             pages = list(invoice.pages.select_for_update().order_by("page_order", "id"))

@@ -58,3 +58,21 @@ class PurchaseTests(TestCase):
         self.assertContains(self.client.get(url), "Trimisă")
         self.assertContains(self.client.get("/app/comenzi/"), "Comenzi furnizori")
         self.assertEqual(self.client.get(f"{url}actiune/").status_code, 405)
+
+    def test_sent_order_reduces_replenishment_and_exports(self):
+        from io import BytesIO
+
+        from openpyxl import load_workbook
+
+        from comparator.models import InventoryItem
+        from comparator.services.inventory import create_replenishment_list
+
+        InventoryItem.objects.create(product=self.product, minimum_quantity=2, target_quantity=12)
+        replenishment = create_replenishment_list()
+        self.assertEqual(replenishment.items.get().quantity, Decimal("2"))
+        self.client.force_login(get_user_model().objects.create_user(username="order-export", is_staff=True))
+        response = self.client.get(f"/app/comenzi/{self.order.pk}/export/")
+        self.assertEqual(response.status_code, 200)
+        workbook = load_workbook(BytesIO(response.content), read_only=True)
+        self.assertEqual(workbook["Produse"]["C2"].value, 10)
+        workbook.close()

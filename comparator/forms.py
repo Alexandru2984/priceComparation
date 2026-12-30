@@ -399,6 +399,19 @@ class InvoiceLineForm(forms.ModelForm):
         self.fields["matched_product"].help_text = "Pentru un document METRO poți lăsa gol și debifa «necesită verificare»; produsul va fi creat automat."
         self.fields["needs_review"].help_text = "Debifează numai după ce ai verificat cantitatea, ambalarea și prețul."
 
+    def clean(self):
+        cleaned = super().clean()
+        product = cleaned.get("matched_product")
+        unit = cleaned.get("base_unit")
+        if product and unit and product.base_unit != unit:
+            self.add_error("matched_product", "Unitatea produsului trebuie să coincidă cu unitatea liniei.")
+        if (
+            not cleaned.get("needs_review", True) and not product and self.instance.invoice_id
+            and not self.instance.invoice.supplier.is_metro
+        ):
+            self.add_error("matched_product", "Alege produsul înainte de confirmarea liniei.")
+        return cleaned
+
     def clean_discount_gross(self):
         return self.cleaned_data.get("discount_gross") or 0
 
