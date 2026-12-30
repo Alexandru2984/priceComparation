@@ -40,6 +40,7 @@ class Command(BaseCommand):
                 if not options["once"]:
                     close_old_connections()
                     if time.monotonic() - last_heartbeat >= 60 or last_heartbeat == 0:
+                        recover_stale_jobs(options["stale_minutes"])
                         heartbeat(WORKER_KEY)
                         last_heartbeat = time.monotonic()
                 job = claim_next_job()

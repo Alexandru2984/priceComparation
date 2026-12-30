@@ -25,7 +25,13 @@ from .models import (
     Product,
     ProductAlias,
 )
-from .services.documents import add_document_pages, delete_document_page, move_document_page
+from .services.documents import (
+    add_document_pages,
+    delete_document_page,
+    duplicate_document_ids,
+    move_document_page,
+    upload_fingerprints,
+)
 from .services.insights import current_metro_offers_prefetch
 from .services.inventory import sync_invoice_stock, sync_stock_from_line
 from .services.invoices import (
@@ -37,7 +43,7 @@ from .services.invoices import (
     sync_supplier_offer_from_line,
 )
 from .services.matching import apply_match
-from .services.processing_queue import enqueue_document
+from .services.processing_queue import cancel_document_job, enqueue_document, ensure_document_editable
 from .services.supplier_profiles import refresh_supplier_profile_metrics
 
 
@@ -113,6 +119,10 @@ def invoice_list(request):
 
 def document_inbox(request):
     jobs = DocumentProcessingJob.objects.select_related("invoice", "invoice__supplier", "requested_by")
+    active_count = jobs.filter(status__in=["PENDING", "RUNNING"]).count()
+    status = request.GET.get("status", "")
+    if status in DocumentProcessingJob.Status.values:
+        jobs = jobs.filter(status=status)
     page_obj = Paginator(jobs, 100).get_page(request.GET.get("page"))
     return render(
         request,
@@ -121,12 +131,9 @@ def document_inbox(request):
             "jobs": page_obj,
             "page_obj": page_obj,
             "page_query": _page_query(request),
-            "active_count": jobs.filter(
-                status__in=[
-                    DocumentProcessingJob.Status.PENDING,
-                    DocumentProcessingJob.Status.RUNNING,
-                ]
-            ).count(),
+            "active_count": active_count,
+            "status": status,
+            "statuses": DocumentProcessingJob.Status.choices,
         },
     )
 
@@ -134,9 +141,16 @@ def document_inbox(request):
 def invoice_create(request):
     form = InvoiceForm(request.POST or None, request.FILES or None)
     if form.is_valid():
-        invoice = form.save()
-        for order, upload in enumerate(form.cleaned_data["uploads"], start=1):
-            DocumentPage.objects.create(invoice=invoice, file=upload, page_order=order)
+        fingerprints = upload_fingerprints(form.cleaned_data["uploads"])
+        duplicates = duplicate_document_ids(fingerprints)
+        if duplicates and not form.cleaned_data["allow_duplicate"]:
+            form.add_error(None, "Fișierele există pe documentele #" + ", #".join(map(str, sorted(duplicates))) + ". Confirmă dacă încărcarea este intenționată.")
+            return render(request, "comparator/invoice_form.html", {"form": form})
+        with transaction.atomic():
+            invoice = form.save()
+            if fingerprints:
+                add_document_pages(invoice, form.cleaned_data["uploads"], allow_duplicate=True)
+                Invoice.objects.filter(pk=invoice.pk).update(processing_error="")
         has_files = invoice.document or invoice.pages.exists()
         if form.cleaned_data["process_now"] and (has_files or invoice.ocr_text.strip()):
             enqueue_document(invoice, requested_by=request.user)
@@ -164,6 +178,9 @@ def invoice_detail(request, pk):
         line.invoice = invoice
     rows = [(line, line.comparison()) for line in comparison_lines]
     formset = InvoiceLineFormSet(queryset=invoice.lines.select_related("matched_product"), prefix="lines")
+    hashes = [invoice.document_sha256, *invoice.pages.values_list("content_sha256", flat=True)]
+    duplicates = Invoice.objects.filter(pk__in=duplicate_document_ids(hashes, invoice.pk)).select_related("supplier")[:20]
+    repeated_pages = len([value for value in hashes if value]) != len(set(hashes) - {""})
     return render(
         request,
         "comparator/invoice_detail.html",
@@ -174,12 +191,31 @@ def invoice_detail(request, pk):
             "page_upload_form": DocumentPagesForm(),
             "revisions": invoice.revisions.select_related("created_by")[:10],
             "processing_job": invoice.processing_jobs.first(),
+            "duplicate_documents": duplicates,
+            "repeated_pages": repeated_pages,
         },
     )
 
 
+def _locked_edit_invoice(request, invoice_id):
+    invoice = get_object_or_404(Invoice, pk=invoice_id)
+    if request.method != "POST":
+        return invoice
+    try:
+        ensure_document_editable(invoice)
+        invoice = get_object_or_404(Invoice.objects.select_for_update(), pk=invoice_id)
+        ensure_document_editable(invoice)
+    except ValidationError as exc:
+        messages.error(request, exc.message)
+        return None
+    return invoice
+
+
+@transaction.atomic
 def invoice_edit(request, pk):
-    invoice = get_object_or_404(Invoice, pk=pk)
+    invoice = _locked_edit_invoice(request, pk)
+    if invoice is None:
+        return redirect("comparator:invoice_detail", pk=pk)
     form = InvoiceEditForm(request.POST or None, instance=invoice)
     if form.is_valid():
         invoice = form.save()
@@ -189,8 +225,11 @@ def invoice_edit(request, pk):
     return render(request, "comparator/form.html", {"form": form, "title": "Editează documentul"})
 
 
+@transaction.atomic
 def invoice_delete(request, pk):
-    invoice = get_object_or_404(Invoice.objects.select_related("supplier").prefetch_related("pages"), pk=pk)
+    invoice = _locked_edit_invoice(request, pk)
+    if invoice is None:
+        return redirect("comparator:invoice_detail", pk=pk)
     if request.method not in {"GET", "POST"}:
         return HttpResponseNotAllowed(["GET", "POST"])
     if request.method == "POST":
@@ -239,7 +278,7 @@ def invoice_pages_add(request, pk):
         messages.error(request, errors or "Fișierele nu sunt valide.")
         return redirect("comparator:invoice_detail", pk=pk)
     try:
-        added = add_document_pages(invoice, form.cleaned_data["uploads"])
+        added = add_document_pages(invoice, form.cleaned_data["uploads"], allow_duplicate=form.cleaned_data["allow_duplicate"])
     except ValidationError as exc:
         messages.error(request, " ".join(exc.messages))
     else:
@@ -251,7 +290,11 @@ def document_page_delete(request, pk):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
     page = get_object_or_404(DocumentPage, pk=pk)
-    invoice_id = delete_document_page(page)
+    try:
+        invoice_id = delete_document_page(page)
+    except ValidationError as exc:
+        messages.error(request, exc.message)
+        return redirect("comparator:invoice_detail", pk=page.invoice_id)
     messages.success(request, "Fișierul a fost șters. Reprocesează OCR când ordinea este corectă.")
     return redirect("comparator:invoice_detail", pk=invoice_id)
 
@@ -270,10 +313,11 @@ def document_page_move(request, pk):
     return redirect("comparator:invoice_detail", pk=invoice_id)
 
 
+@transaction.atomic
 def invoice_process(request, pk):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
-    invoice = get_object_or_404(Invoice, pk=pk)
+    invoice = get_object_or_404(Invoice.objects.select_for_update(), pk=pk)
     if invoice.lines.exists() and request.POST.get("confirm_replace") != "1":
         return render(request, "comparator/invoice_confirm_reprocess.html", {"invoice": invoice})
     job, created = enqueue_document(
@@ -288,9 +332,25 @@ def invoice_process(request, pk):
     return redirect("comparator:invoice_detail", pk=pk)
 
 
+def invoice_job_cancel(request, pk, job_pk):
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    invoice = get_object_or_404(Invoice, pk=pk)
+    try:
+        cancel_document_job(invoice, job_pk)
+    except ValidationError as exc:
+        messages.error(request, exc.message)
+    else:
+        messages.success(request, "Procesarea în așteptare a fost anulată.")
+    return redirect("comparator:invoice_detail", pk=pk)
+
+
+@transaction.atomic
 def invoice_revision_restore(request, pk, revision_pk):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
+    if _locked_edit_invoice(request, pk) is None:
+        return redirect("comparator:invoice_detail", pk=pk)
     revision = get_object_or_404(InvoiceRevision, pk=revision_pk, invoice_id=pk)
     try:
         restore_invoice_revision(revision, created_by=request.user)
@@ -358,7 +418,9 @@ def _save_line(form, invoice=None):
 def invoice_lines_review(request, pk):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
-    invoice = get_object_or_404(Invoice, pk=pk)
+    invoice = _locked_edit_invoice(request, pk)
+    if invoice is None:
+        return redirect("comparator:invoice_detail", pk=pk)
     formset = InvoiceLineFormSet(request.POST, queryset=invoice.lines.all(), prefix="lines")
     if not formset.is_valid():
         rows = [
@@ -393,8 +455,11 @@ def invoice_lines_review(request, pk):
     return redirect("comparator:invoice_detail", pk=invoice.pk)
 
 
+@transaction.atomic
 def line_create(request, pk):
-    invoice = get_object_or_404(Invoice, pk=pk)
+    invoice = _locked_edit_invoice(request, pk)
+    if invoice is None:
+        return redirect("comparator:invoice_detail", pk=pk)
     form = InvoiceLineForm(request.POST or None)
     if form.is_valid():
         _, metro_offer = _save_line(form, invoice)
@@ -406,7 +471,11 @@ def line_create(request, pk):
     return render(request, "comparator/form.html", {"form": form, "title": "Linie de produs nouă"})
 
 
+@transaction.atomic
 def line_edit(request, pk):
+    line = get_object_or_404(InvoiceLine, pk=pk)
+    if _locked_edit_invoice(request, line.invoice_id) is None:
+        return redirect("comparator:invoice_detail", pk=line.invoice_id)
     line = get_object_or_404(InvoiceLine, pk=pk)
     form = InvoiceLineForm(request.POST or None, instance=line)
     if form.is_valid():
@@ -419,11 +488,15 @@ def line_edit(request, pk):
     return render(request, "comparator/form.html", {"form": form, "title": "Corectează linia"})
 
 
+@transaction.atomic
 def line_delete(request, pk):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
     line = get_object_or_404(InvoiceLine, pk=pk)
     invoice_id = line.invoice_id
+    if _locked_edit_invoice(request, invoice_id) is None:
+        return redirect("comparator:invoice_detail", pk=invoice_id)
+    line = get_object_or_404(InvoiceLine, pk=pk)
     delete_invoice_line(line)
     messages.success(request, "Linia a fost ștearsă.")
     return redirect("comparator:invoice_detail", pk=invoice_id)

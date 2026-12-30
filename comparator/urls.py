@@ -271,6 +271,7 @@ urlpatterns = [
         name="metro_scrape_import",
     ),
     path("facturi/", staff_member_required(views_documents.invoice_list), name="invoice_list"),
+    path("facturi/<int:pk>/job/<int:job_pk>/anuleaza/", staff_member_required(views_documents.invoice_job_cancel), name="invoice_job_cancel"),
     path("facturi/inbox/", staff_member_required(views_documents.document_inbox), name="document_inbox"),
     path("facturi/adauga/", staff_member_required(views_documents.invoice_create), name="invoice_create"),
     path("facturi/<int:pk>/", staff_member_required(views_documents.invoice_detail), name="invoice_detail"),

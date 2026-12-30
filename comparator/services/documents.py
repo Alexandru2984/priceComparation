@@ -1,3 +1,4 @@
+import hashlib
 import logging
 
 from django.core.exceptions import ValidationError
@@ -5,6 +6,8 @@ from django.db import transaction
 
 from comparator.models import DocumentPage, Invoice
 from comparator.validators import MAX_DOCUMENT_PAGES, MAX_DOCUMENT_TOTAL_SIZE
+
+from .processing_queue import ensure_document_editable
 
 logger = logging.getLogger(__name__)
 
@@ -34,11 +37,38 @@ def _remove_file_safely(storage, name):
         logger.exception("Could not remove stored document page %s", name)
 
 
-def add_document_pages(invoice, uploads):
+def upload_fingerprints(uploads):
+    fingerprints = []
+    for upload in uploads:
+        digest = hashlib.sha256()
+        for chunk in upload.chunks():
+            digest.update(chunk)
+        upload.seek(0)
+        fingerprints.append(digest.hexdigest())
+    return fingerprints
+
+
+def duplicate_document_ids(fingerprints, invoice_id=None):
+    hashes = set(fingerprints) - {""}
+    if not hashes:
+        return set()
+    pages = DocumentPage.objects.filter(content_sha256__in=hashes)
+    invoices = Invoice.objects.filter(document_sha256__in=hashes)
+    if invoice_id:
+        pages = pages.exclude(invoice_id=invoice_id)
+        invoices = invoices.exclude(pk=invoice_id)
+    return set(pages.values_list("invoice_id", flat=True)) | set(invoices.values_list("pk", flat=True))
+
+
+def add_document_pages(invoice, uploads, *, allow_duplicate=False):
     created_files = []
     try:
         with transaction.atomic():
             invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
+            ensure_document_editable(invoice)
+            fingerprints = upload_fingerprints(uploads)
+            if not allow_duplicate and duplicate_document_ids(fingerprints, invoice.pk):
+                raise ValidationError("Fișierul există deja pe alt document. Confirmă încărcarea duplicatului dacă este intenționată.")
             pages = list(invoice.pages.select_for_update().order_by("page_order", "id"))
             if len(pages) + len(uploads) > MAX_DOCUMENT_PAGES:
                 raise ValidationError(f"Un document poate avea maximum {MAX_DOCUMENT_PAGES} fișiere.")
@@ -46,10 +76,11 @@ def add_document_pages(invoice, uploads):
             if existing_size + sum(upload.size for upload in uploads) > MAX_DOCUMENT_TOTAL_SIZE:
                 raise ValidationError("Documentul poate avea maximum 50 MB în total.")
             next_order = max((page.page_order for page in pages), default=0) + 1
-            for offset, upload in enumerate(uploads):
+            for offset, (upload, fingerprint) in enumerate(zip(uploads, fingerprints, strict=True)):
                 page = DocumentPage.objects.create(
                     invoice=invoice,
                     file=upload,
+                    content_sha256=fingerprint,
                     page_order=next_order + offset,
                 )
                 created_files.append((page.file.storage, page.file.name))
@@ -64,6 +95,7 @@ def add_document_pages(invoice, uploads):
 def delete_document_page(page):
     with transaction.atomic():
         invoice = Invoice.objects.select_for_update().get(pk=page.invoice_id)
+        ensure_document_editable(invoice)
         page = DocumentPage.objects.select_for_update().get(pk=page.pk, invoice=invoice)
         storage = page.file.storage
         name = page.file.name
@@ -85,6 +117,7 @@ def move_document_page(page, direction):
         raise ValidationError("Direcția de mutare nu este validă.")
     with transaction.atomic():
         invoice = Invoice.objects.select_for_update().get(pk=page.invoice_id)
+        ensure_document_editable(invoice)
         page = DocumentPage.objects.get(pk=page.pk, invoice=invoice)
         pages = list(invoice.pages.select_for_update().order_by("page_order", "id"))
         index = next(position for position, candidate in enumerate(pages) if candidate.pk == page.pk)

@@ -17,6 +17,10 @@ class OCRUnavailable(RuntimeError):
     pass
 
 
+class OCRTemporaryError(OCRUnavailable):
+    pass
+
+
 @dataclass(frozen=True)
 class OCRResult:
     text: str
@@ -137,7 +141,7 @@ def _tesseract_image(image):
     except RuntimeError as exc:
         if isinstance(exc, OCRUnavailable):
             raise
-        raise OCRUnavailable("Tesseract a depășit timpul alocat sau a întâmpinat o eroare.") from exc
+        raise OCRTemporaryError("Tesseract a depășit timpul alocat sau a întâmpinat o eroare.") from exc
 
 
 def _native_pdf_text(page):

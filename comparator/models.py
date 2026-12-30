@@ -640,6 +640,7 @@ class Invoice(models.Model):
     document = models.FileField(
         "imagine sau PDF", upload_to="invoices/%Y/%m/", blank=True, validators=[validate_document_upload]
     )
+    document_sha256 = models.CharField(max_length=64, blank=True, db_index=True)
     ocr_text = models.TextField("text extras / introdus manual", blank=True)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.NEW)
     processing_error = models.TextField(blank=True)
@@ -759,6 +760,7 @@ class DocumentPage(models.Model):
     invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name="pages")
     file = models.FileField("imagine/PDF", upload_to="documents/%Y/%m/", validators=[validate_document_upload])
     page_order = models.PositiveSmallIntegerField("ordine", default=1)
+    content_sha256 = models.CharField(max_length=64, blank=True, db_index=True)
     ocr_text = models.TextField(blank=True)
     ocr_quality_score = models.PositiveSmallIntegerField(
         "calitate OCR",
@@ -807,6 +809,7 @@ class DocumentProcessingJob(models.Model):
         RUNNING = "RUNNING", "Se procesează"
         COMPLETED = "COMPLETED", "Finalizat"
         ERROR = "ERROR", "Eroare"
+        CANCELED = "CANCELED", "Anulat"
 
     invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name="processing_jobs")
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING, db_index=True)
@@ -819,6 +822,9 @@ class DocumentProcessingJob(models.Model):
         related_name="document_processing_jobs",
     )
     attempts = models.PositiveSmallIntegerField(default=0)
+    available_at = models.DateTimeField(default=timezone.now)
+    previous_invoice_status = models.CharField(max_length=12, blank=True)
+    previous_processing_error = models.TextField(blank=True)
     error = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     started_at = models.DateTimeField(null=True, blank=True)

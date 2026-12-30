@@ -255,6 +255,7 @@ class InvoiceIdentityValidationMixin:
 
 
 class InvoiceForm(InvoiceIdentityValidationMixin, forms.ModelForm):
+    allow_duplicate = forms.BooleanField(label="Accept fișiere identice cu alt document", required=False)
     transport_gross = forms.DecimalField(label="Transport cu TVA", required=False, initial=0, min_value=0)
     document_discount_gross = forms.DecimalField(
         label="Reducere document", required=False, initial=0, min_value=0
@@ -312,6 +313,7 @@ class InvoiceForm(InvoiceIdentityValidationMixin, forms.ModelForm):
 
 
 class DocumentPagesForm(forms.Form):
+    allow_duplicate = forms.BooleanField(label="Accept fișiere identice cu alt document", required=False)
     camera_documents = MultipleFileField(
         label="Fotografii realizate acum",
         required=False,
