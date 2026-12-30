@@ -141,13 +141,11 @@ def shopping_recommendation(item):
     }
 
 
-def profitability_analysis(inventory_item):
-    options = current_source_options(inventory_item.product)
-    best = options[0] if options else None
-    retail_gross = inventory_item.retail_price_gross
+def calculate_profitability(*, cost_per_base_gross, retail_gross, retail_unit_size,
+                            purchase_vat_rate, retail_vat_rate, expected_waste_percent,
+                            target_margin_percent):
     result = {
-        "source": best["source"] if best else None,
-        "cost_per_base_gross": best["price"] if best else None,
+        "cost_per_base_gross": cost_per_base_gross,
         "cost_per_sale_gross": None,
         "cost_per_sale_net": None,
         "effective_cost_net": None,
@@ -158,15 +156,15 @@ def profitability_analysis(inventory_item):
         "recommended_retail_gross": None,
         "status": "INCOMPLETE",
     }
-    if not best or retail_gross is None:
+    if cost_per_base_gross is None or retail_gross is None:
         return result
 
     hundred = Decimal("100")
-    cost_gross = best["price"] * inventory_item.retail_unit_size
-    purchase_vat_divisor = Decimal("1") + inventory_item.purchase_vat_rate / hundred
-    retail_vat_divisor = Decimal("1") + inventory_item.retail_vat_rate / hundred
-    sellable_fraction = Decimal("1") - inventory_item.expected_waste_percent / hundred
-    target_fraction = Decimal("1") - inventory_item.target_margin_percent / hundred
+    cost_gross = cost_per_base_gross * retail_unit_size
+    purchase_vat_divisor = Decimal("1") + purchase_vat_rate / hundred
+    retail_vat_divisor = Decimal("1") + retail_vat_rate / hundred
+    sellable_fraction = Decimal("1") - expected_waste_percent / hundred
+    target_fraction = Decimal("1") - target_margin_percent / hundred
     cost_net = cost_gross / purchase_vat_divisor
     effective_cost_net = cost_net / sellable_fraction
     retail_net = retail_gross / retail_vat_divisor
@@ -188,10 +186,46 @@ def profitability_analysis(inventory_item):
                 "LOSS"
                 if margin_amount < 0
                 else "BELOW_TARGET"
-                if margin_percent < inventory_item.target_margin_percent
+                if margin_percent < target_margin_percent
                 else "ON_TARGET"
             ),
         }
+    )
+    return result
+
+
+
+def profitability_analysis(inventory_item):
+    options = current_source_options(inventory_item.product)
+    best = options[0] if options else None
+    result = calculate_profitability(
+        cost_per_base_gross=best["price"] if best else None,
+        retail_gross=inventory_item.retail_price_gross,
+        retail_unit_size=inventory_item.retail_unit_size,
+        purchase_vat_rate=inventory_item.purchase_vat_rate,
+        retail_vat_rate=inventory_item.retail_vat_rate,
+        expected_waste_percent=inventory_item.expected_waste_percent,
+        target_margin_percent=inventory_item.target_margin_percent,
+    )
+    result["source"] = best["source"] if best else None
+    return result
+
+
+def margin_scenario(*, fixed_costs, expected_units, **inputs):
+    result = calculate_profitability(**inputs)
+    contribution = result["margin_amount_net"]
+    result["waste_cost_net"] = result["effective_cost_net"] - result["cost_per_sale_net"]
+    result["recommended_retail_gross"] = result["recommended_retail_gross"].quantize(
+        Decimal("0.01"), rounding=ROUND_CEILING
+    )
+    result["break_even_units"] = (
+        (fixed_costs / contribution).to_integral_value(rounding=ROUND_CEILING)
+        if fixed_costs is not None and contribution > 0 else None
+    )
+    result["period_contribution"] = contribution * expected_units if expected_units is not None else None
+    result["period_result"] = (
+        result["period_contribution"] - fixed_costs
+        if result["period_contribution"] is not None and fixed_costs is not None else None
     )
     return result
 

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Simulator profitabilitate · PriceMatch{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Simulator profitabilitate</h1><p>Testează prețuri la raft, pierderi și pragul de rentabilitate pentru o perioadă aleasă. Simularea nu salvează politica de stoc.</p></div><a class="button" href="{% url 'comparator:margin_analysis' %}">Marje curente</a></div>
+<section class="panel form-panel wide"><form method="get">{% include "comparator/partials/form_fields.html" with form=product_form %}<div class="form-actions"><button class="button">Încarcă valorile curente</button><a class="button" href="{% url 'comparator:profitability_simulator' %}">Scenariu manual</a></div></form>{% if item %}<p>{{ item.product }}{% if baseline.source %} · cost curent din {{ baseline.source }}{% else %} · introdu costul manual{% endif %}</p>{% endif %}</section>
+<div class="grid two">
+<section class="panel form-panel wide"><h2>Scenariu propus</h2><form method="post">{% csrf_token %}{% include "comparator/partials/form_fields.html" %}<button class="button primary">Calculează scenariul</button></form></section>
+<section class="panel"><h2>Rezultat</h2>{% if result %}
+<div class="stats compact-stats"><article class="{% if result.margin_amount_net < 0 %}warn{% endif %}"><strong>{{ result.margin_amount_net|floatformat:2 }}</strong><span>lei contribuție netă / vânzare</span></article><article><strong>{% if result.retail_net %}{{ result.margin_percent|floatformat:2 }}%{% else %}—{% endif %}</strong><span>marjă netă</span></article><article><strong>{{ result.recommended_retail_gross|floatformat:2 }}</strong><span>lei preț țintă cu TVA</span></article></div>
+<div class="list"><div class="list-row"><span>Cost net înainte de pierderi</span><strong>{{ result.cost_per_sale_net|floatformat:2 }} lei</strong></div><div class="list-row"><span>Cost suplimentar din pierderi</span><strong>{{ result.waste_cost_net|floatformat:2 }} lei</strong></div><div class="list-row"><span>Cost net efectiv</span><strong>{{ result.effective_cost_net|floatformat:2 }} lei</strong></div><div class="list-row"><span>Preț net de vânzare</span><strong>{{ result.retail_net|floatformat:2 }} lei</strong></div>
+{% if result.break_even_units != None %}<div class="list-row"><span>Unități pentru acoperirea costurilor fixe</span><strong>{{ result.break_even_units|floatformat:0 }}</strong></div>{% elif result.margin_amount_net <= 0 %}<p class="message warning">La contribuția curentă, vânzările suplimentare nu acoperă costurile fixe pozitive.</p>{% endif %}
+{% if result.period_contribution != None %}<div class="list-row"><span>Contribuție netă estimată în perioadă</span><strong>{{ result.period_contribution|floatformat:2 }} lei</strong></div>{% endif %}{% if result.period_result != None %}<div class="list-row"><span>Rezultat estimat după costuri fixe</span><strong>{{ result.period_result|floatformat:2 }} lei</strong></div>{% endif %}
+{% if margin_change != None %}<div class="list-row"><span>Diferență contribuție vs. marja curentă</span><strong>{{ margin_change|floatformat:2 }} lei</strong></div>{% endif %}</div>
+{% else %}<p class="empty">Completează costul, prețul de vânzare și ipotezele pentru a calcula rezultatul.</p>{% endif %}
+<p class="muted">Costurile și contribuțiile sunt fără TVA. Pragul folosește unități efectiv vândute și costurile fixe introduse; rezultatul este înainte de impozit.</p></section>
+</div>
+{% endblock %}

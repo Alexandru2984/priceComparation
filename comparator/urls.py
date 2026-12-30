@@ -8,6 +8,7 @@ from . import (
     views_inventory,
     views_metro,
     views_notifications,
+    views_profitability,
     views_purchases,
     views_reports,
     views_stocktakes,
@@ -200,6 +201,7 @@ urlpatterns = [
         app_admin_required(views_inventory.sales_import_line_edit),
         name="sales_import_line_edit",
     ),
+    path("marje/simulator/", staff_member_required(views_profitability.simulator), name="profitability_simulator"),
     path("marje/", staff_member_required(views_inventory.margin_analysis), name="margin_analysis"),
     path(
         "stoc/reaprovizionare/",
