@@ -1,6 +1,18 @@
 from django.db.models import Count, F, Q
+from django.db.models.functions import Round
 
-from comparator.models import Invoice, InvoiceLine, MetroOffer, Product, ProductCode, SupplierOffer
+from comparator.models import (
+    Invoice,
+    InvoiceLine,
+    MetroOffer,
+    Product,
+    ProductCode,
+    PurchaseReceipt,
+    StockMovement,
+    StocktakeLine,
+    StocktakeSession,
+    SupplierOffer,
+)
 
 
 def _check(name, severity, queryset, detail, example_field="pk"):
@@ -39,6 +51,9 @@ def audit_data_integrity():
         needs_review=False,
         matched_product__isnull=True,
     )
+    mismatched_document_units = InvoiceLine.objects.filter(needs_review=False, matched_product__isnull=False).exclude(
+        base_unit=F("matched_product__base_unit")
+    )
     invalid_offers = MetroOffer.objects.filter(Q(units_per_package__lte=0) | Q(unit_size__lte=0) | Q(price_gross__lt=0))
     zero_active_offers = MetroOffer.objects.filter(active=True, price_gross=0)
     mismatched_supplier_units = SupplierOffer.objects.exclude(base_unit=F("product__base_unit"))
@@ -47,6 +62,19 @@ def audit_data_integrity():
         lines__needs_review=True,
     ).distinct()
 
+    invalid_receipts = PurchaseReceipt.objects.filter(
+        Q(order__canceled=True) | Q(order__sent_at__isnull=True)
+        | ~Q(order__supplier_id=F("invoice__supplier_id"))
+        | Q(invoice__receive_into_stock=False) | Q(invoice__document_type=Invoice.DocumentType.PRICE_LIST)
+    )
+    invalid_stocktakes = StocktakeLine.objects.filter(session__status=StocktakeSession.Status.COMPLETED).filter(
+        Q(movement__isnull=True) & ~Q(counted_quantity=F("expected_quantity"))
+        | Q(movement__isnull=False) & (
+            ~Q(movement__inventory_item_id=F("item_id"))
+            | ~Q(movement__reason=StockMovement.Reason.ADJUSTMENT)
+            | ~Q(movement__quantity_delta=Round(F("counted_quantity") - F("expected_quantity"), precision=3))
+        )
+    )
     checks = [
         _check(
             "EAN duplicat în catalog",
@@ -76,6 +104,8 @@ def audit_data_integrity():
             "O linie fără asociere trebuie să rămână marcată pentru revizie.",
             "original_name",
         ),
+        _check("Unități document incompatibile", "ERROR", mismatched_document_units,
+               "Verifică unitatea liniei înainte de recepție sau comparație.", "original_name"),
         _check(
             "Oferte METRO cu valori imposibile",
             "ERROR",
@@ -104,6 +134,10 @@ def audit_data_integrity():
             "Documentul trebuie trecut în starea de revizie până la confirmarea liniilor.",
             "pk",
         ),
+        _check("Recepții de comandă neeligibile", "WARN", invalid_receipts,
+               "Verifică asocierea cu documentul și furnizorul după modificări."),
+        _check("Numărători aplicate fără ajustare corectă", "ERROR", invalid_stocktakes,
+               "Ajustarea trebuie să corespundă produsului și diferenței inventarului fizic."),
     ]
     return {
         "checks": checks,

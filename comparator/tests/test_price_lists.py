@@ -1,12 +1,16 @@
+import io
+import zipfile
 from datetime import date
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
+from openpyxl import Workbook
 
 from comparator.models import Invoice, Product, Supplier, SupplierPriceImport
-from comparator.services.price_lists import create_price_list_invoice, parse_supplier_price_list
+from comparator.services.price_lists import _read_table, create_price_list_invoice, parse_supplier_price_list
+from comparator.services.spreadsheets import MAX_ROWS
 
 
 class SupplierPriceListTests(TestCase):
@@ -25,6 +29,27 @@ class SupplierPriceListTests(TestCase):
             "Denumire;Pret cu TVA;EAN;Gramaj;Unitate;Bucati per bax\nLapte integral 1L;6,50;;1;L;6\nRand gresit;;;;;\n".encode(),
             content_type="text/csv",
         )
+
+    def test_spreadsheet_with_sparse_huge_dimensions_is_rejected(self):
+        workbook = Workbook()
+        workbook.active.append(["Denumire", "Pret"])
+        workbook.active.cell(row=MAX_ROWS + 100, column=1, value="Sparse")
+        data = io.BytesIO()
+        workbook.save(data)
+        with self.assertRaises(ValueError):
+            _read_table(SimpleUploadedFile("large.xlsx", data.getvalue()))
+
+    def test_workbook_macro_is_rejected(self):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("xl/vbaProject.bin", b"macro")
+        with self.assertRaisesRegex(ValueError, "macrocomenzi"):
+            _read_table(SimpleUploadedFile("macro.xlsx", data.getvalue()))
+
+    def test_shared_parser_rejects_csv_over_row_limit(self):
+        data = b"Produs;Pret\n" + b"Test;1\n" * (MAX_ROWS + 1)
+        with self.assertRaises(ValueError):
+            _read_table(SimpleUploadedFile("large.csv", data))
 
     def test_csv_preview_recognizes_romanian_columns_and_errors(self):
         rows = parse_supplier_price_list(self._csv(), self.supplier)

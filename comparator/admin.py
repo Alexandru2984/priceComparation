@@ -10,6 +10,7 @@ from .models import (
     DocumentProcessingJob,
     InitialDataImport,
     InventoryItem,
+    InventoryLot,
     Invoice,
     InvoiceLine,
     InvoiceRevision,
@@ -117,8 +118,27 @@ admin.site.register(SupplierOffer)
 admin.site.register(PriceAlert)
 admin.site.register(ShoppingList)
 admin.site.register(ShoppingListItem)
-admin.site.register(InventoryItem)
-admin.site.register(StockMovement)
+@admin.register(InventoryItem)
+class InventoryItemAdmin(admin.ModelAdmin):
+    list_display = ("product", "minimum_quantity", "target_quantity", "active")
+    search_fields = ("product__name",)
+    list_filter = ("active",)
+
+    def get_readonly_fields(self, request, obj=None):
+        return ("product",) if obj else ()
+
+
+@admin.register(StockMovement, InventoryLot)
+class StockLedgerAdmin(admin.ModelAdmin):
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
 admin.site.register(PushSubscription)
 admin.site.register(DocumentProcessingJob)
 admin.site.register(MetroPriceAnomaly)

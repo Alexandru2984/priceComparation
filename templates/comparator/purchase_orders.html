@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Comenzi furnizori · PriceMatch{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Comenzi furnizori</h1><p>Urmărește comenzile, livrările și diferențele față de cantitățile solicitate.</p></div><a class="button primary" href="{% url 'comparator:shopping_list_index' %}">Comandă din lista de cumpărături</a></div>
+<form method="get" class="search"><label for="order-status">Status</label><select name="status" id="order-status"><option value="">Toate</option><option value="draft"{% if status == "draft" %} selected{% endif %}>Ciorne</option><option value="incoming"{% if status == "incoming" %} selected{% endif %}>Așteptare recepție</option><option value="overdue"{% if status == "overdue" %} selected{% endif %}>Întârziate</option></select><button class="button">Filtrează</button></form><section class="panel list">
+{% for entry in orders %}<a class="list-row" href="{% url 'comparator:purchase_order_detail' entry.order.pk %}"><div><strong>{{ entry.order }}</strong><small>{{ entry.order.created_at|date:"d.m.Y" }} · {{ entry.rows|length }} produse{% if entry.overdue %} · Livrare întârziată{% endif %}</small></div><span class="badge">{{ entry.status }}</span></a>{% empty %}<p class="empty">Nu există comenzi.</p>{% endfor %}
+</section>
+{% include "comparator/partials/pagination.html" %}
+{% endblock %}

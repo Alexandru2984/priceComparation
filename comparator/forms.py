@@ -1,7 +1,10 @@
+from decimal import Decimal
+
 from django import forms
 
 from .models import (
     InventoryItem,
+    InventoryLot,
     Invoice,
     InvoiceLine,
     MetroOffer,
@@ -16,6 +19,7 @@ from .models import (
     SupplierParsingProfile,
 )
 from .services.barcodes import is_valid_gtin, normalize_barcode
+from .services.inventory import lots_with_balance
 from .validators import (
     MAX_DOCUMENT_PAGES,
     MAX_DOCUMENT_TOTAL_SIZE,
@@ -251,6 +255,7 @@ class InvoiceIdentityValidationMixin:
 
 
 class InvoiceForm(InvoiceIdentityValidationMixin, forms.ModelForm):
+    allow_duplicate = forms.BooleanField(label="Accept fișiere identice cu alt document", required=False)
     transport_gross = forms.DecimalField(label="Transport cu TVA", required=False, initial=0, min_value=0)
     document_discount_gross = forms.DecimalField(
         label="Reducere document", required=False, initial=0, min_value=0
@@ -308,6 +313,7 @@ class InvoiceForm(InvoiceIdentityValidationMixin, forms.ModelForm):
 
 
 class DocumentPagesForm(forms.Form):
+    allow_duplicate = forms.BooleanField(label="Accept fișiere identice cu alt document", required=False)
     camera_documents = MultipleFileField(
         label="Fotografii realizate acum",
         required=False,
@@ -393,6 +399,19 @@ class InvoiceLineForm(forms.ModelForm):
         self.fields["matched_product"].help_text = "Pentru un document METRO poți lăsa gol și debifa «necesită verificare»; produsul va fi creat automat."
         self.fields["needs_review"].help_text = "Debifează numai după ce ai verificat cantitatea, ambalarea și prețul."
 
+    def clean(self):
+        cleaned = super().clean()
+        product = cleaned.get("matched_product")
+        unit = cleaned.get("base_unit")
+        if product and unit and product.base_unit != unit:
+            self.add_error("matched_product", "Unitatea produsului trebuie să coincidă cu unitatea liniei.")
+        if (
+            not cleaned.get("needs_review", True) and not product and self.instance.invoice_id
+            and not self.instance.invoice.supplier.is_metro
+        ):
+            self.add_error("matched_product", "Alege produsul înainte de confirmarea liniei.")
+        return cleaned
+
     def clean_discount_gross(self):
         return self.cleaned_data.get("discount_gross") or 0
 
@@ -411,6 +430,26 @@ class PriceAlertForm(forms.ModelForm):
     class Meta:
         model = PriceAlert
         fields = ["product", "target_price", "note", "active"]
+
+
+class PurchaseQuoteForm(forms.Form):
+    quantity = forms.DecimalField(
+        label="Cantitate necesară", min_value=Decimal("0.001"), max_value=Decimal("1000000"),
+        max_digits=10, decimal_places=3,
+        widget=forms.NumberInput(attrs={"inputmode": "decimal", "step": "0.001"}),
+    )
+
+
+class QuoteToListForm(PurchaseQuoteForm):
+    shopping_list = forms.ModelChoiceField(
+        label="Listă de cumpărături", queryset=ShoppingList.objects.none(), empty_label="Alege lista"
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["quantity"].widget = forms.HiddenInput(attrs={"id": "id_quote_list_quantity"})
+        open_ids = list(ShoppingList.objects.filter(archived=False).values_list("pk", flat=True)[:30])
+        self.fields["shopping_list"].queryset = ShoppingList.objects.filter(pk__in=open_ids, archived=False)
 
 
 class ShoppingListForm(forms.ModelForm):
@@ -441,6 +480,8 @@ class InventoryItemForm(forms.ModelForm):
             "minimum_quantity",
             "target_quantity",
             "shelf_life_days",
+            "lead_time_days",
+            "safety_stock_days",
             "retail_price_gross",
             "retail_unit_size",
             "retail_vat_rate",
@@ -454,14 +495,48 @@ class InventoryItemForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         set_product_widget_label(self.fields["product"], getattr(self.instance, "product", None))
 
+        if self.instance.pk:
+            self.fields["product"].disabled = True
+        for name in ("lead_time_days", "safety_stock_days"):
+            self.fields[name].required = False
+
+    def clean_lead_time_days(self):
+        return self.cleaned_data["lead_time_days"] if self.cleaned_data["lead_time_days"] is not None else self.instance.lead_time_days
+
+    def clean_safety_stock_days(self):
+        return self.cleaned_data["safety_stock_days"] if self.cleaned_data["safety_stock_days"] is not None else self.instance.safety_stock_days
+
 
 class StockMovementForm(forms.ModelForm):
     class Meta:
         model = StockMovement
-        fields = ["quantity_delta", "reason", "note"]
+        fields = ["quantity_delta", "reason", "lot", "note"]
+
+    def __init__(self, *args, inventory_item=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["lot"].required = False
+        self.fields["lot"].empty_label = "Stoc nealocat"
+        self.fields["lot"].queryset = (
+            lots_with_balance(InventoryLot.objects.filter(inventory_item=inventory_item)).filter(_remaining_quantity__gt=0)
+            if inventory_item else InventoryLot.objects.none()
+        )
 
     def clean_quantity_delta(self):
         value = self.cleaned_data["quantity_delta"]
         if value == 0:
             raise forms.ValidationError("Modificarea nu poate fi zero.")
         return value
+
+
+class InventoryLotForm(forms.ModelForm):
+    class Meta:
+        model = InventoryLot
+        fields = ["code", "expires_on", "assigned_quantity"]
+        widgets = {"expires_on": DateInput()}
+
+
+class StockCountForm(forms.Form):
+    counted_quantity = forms.DecimalField(
+        label="Cantitate numărată fizic", min_value=0, max_digits=14, decimal_places=3,
+    )
+    note = forms.CharField(label="Explicație", max_length=220, required=True)

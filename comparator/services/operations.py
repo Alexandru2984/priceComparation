@@ -10,6 +10,7 @@ from django_otp.plugins.otp_totp.models import TOTPDevice
 from comparator.models import ActivityLog, DocumentProcessingJob, MetroScrapeJob
 
 from .integrity import audit_data_integrity
+from .monitoring import monitoring_summary
 
 
 def _status_counts(queryset, values):
@@ -50,6 +51,7 @@ def operation_summary():
             "errors_24h": ActivityLog.objects.filter(outcome=ActivityLog.Outcome.ERROR, created_at__gte=since).count(),
         },
         "integrity": integrity,
+        "monitoring": monitoring_summary(),
         "latest_document_job": latest_document_job,
         "latest_metro_job": latest_metro_job,
         "configuration": {

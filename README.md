@@ -11,7 +11,7 @@ Pentru o copie criptată în afara VPS-ului folosește [ghidul de backup restic]
 Înaintea unei actualizări publice, verifică același commit pe subdomeniul separat folosind
 [checklistul de staging](docs/STAGING_CHECKLIST.md).
 
-## Ce face MVP-ul
+## Ce face PriceMatch
 
 - catalog incremental de produse urmărite;
 - prețuri METRO introduse manual sau importate din CSV;
@@ -38,7 +38,7 @@ Pentru o copie criptată în afara VPS-ului folosește [ghidul de backup restic]
 - import inițial XLSX, cu foi separate pentru furnizori, produse și stoc și aplicare idempotentă;
 - marjă netă cu TVA, pierderi estimate și recomandare de preț la raft;
 - raport operațional săptămânal în interfață și Excel, generat automat lunea;
-- export administrativ XLSX cu 12 foi pentru catalog, prețuri, documente, stoc, liste și alerte, filtrabil
+- export administrativ XLSX cu 13 foi pentru catalog, prețuri, documente, stoc, liste și alerte, filtrabil
   după perioadă și protejat împotriva formulelor injectate;
 - scanări METRO automate țintite/complet și coadă pentru abateri mari de preț;
 - MFA cu aplicație TOTP pentru publicare pe internet;
@@ -49,6 +49,21 @@ Pentru o copie criptată în afara VPS-ului folosește [ghidul de backup restic]
   ofertele METRO curente, protejate prin teste care refuză reapariția query-urilor per produs.
 - constrângeri PostgreSQL pentru cantități, prețuri, procente, praguri METRO și scoruri, astfel încât
   importurile sau scripturile locale nu pot ocoli regulile financiare ale formularelor;
+
+## Product updates
+
+- Public purchase calculator with whole-package comparisons, canonical metadata, and a public sitemap.
+- Private product purchase simulator and direct transfer of required quantities into shopping lists.
+- Period-based financial insights with comparison coverage and supplier cost breakdowns.
+- Shopping list search, pagination, archive, reopen, and duplicate workflows.
+- Responsive grouped navigation and installable application icons.
+- Supplier analysis by period, weighted product cost trends, current and historical reference prices, and Excel export.
+- Advanced inventory with lot allocation and expiry, physical counts, consumption-based coverage, and replenishment thresholds.
+- Operational heartbeat, persistent incidents, backup and queue diagnostics, and optional administrator Web Push notifications.
+
+See [stock, supplier analysis and monitoring](docs/STOCK_SUPPLIER_MONITORING.md) for workflow and deployment configuration.
+
+See the [product roadmap](docs/PRODUCT_ROADMAP.md) for the next implementation stages.
 
 ## Organizarea aplicației
 

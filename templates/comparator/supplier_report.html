@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Analiză furnizori · PriceMatch{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Analiză furnizori</h1><p>{{ report.start_date|date:"d.m.Y" }} – {{ report.end_date|date:"d.m.Y" }} · facturi și bonuri de achiziție</p></div><div class="actions"><a class="button" href="{% url 'comparator:supplier_list' %}">Furnizori</a><a class="button primary" href="{% url 'comparator:supplier_report_export' %}?days={{ period }}{% if supplier %}&amp;supplier={{ supplier.pk }}{% endif %}">Export Excel</a></div></div>
+<form method="get" class="search report-filters">
+  <select name="days" aria-label="Perioada">{% for days in periods %}<option value="{{ days }}"{% if days == period %} selected{% endif %}>{{ days }} zile</option>{% endfor %}</select>
+  <select name="supplier" aria-label="Furnizor"><option value="">Toți furnizorii</option>{% for entry in suppliers %}<option value="{{ entry.pk }}"{% if supplier.pk == entry.pk %} selected{% endif %}>{{ entry.name }}</option>{% endfor %}</select>
+  <button class="button primary">Aplică filtrele</button>
+</form>
+<section class="stats">
+  <article><strong>{{ report.purchase_total|floatformat:2 }} <small>lei</small></strong><span>achiziții în {{ report.document_count }} documente</span></article>
+  <article class="{% if report.current_impact > 0 %}warn{% endif %}"><strong>{% if report.current_count %}{{ report.current_impact|floatformat:2 }} <small>lei</small>{% else %}—{% endif %}</strong><span>diferență față de METRO astăzi · {{ report.current_count }} linii</span></article>
+  <article class="{% if report.historical_impact > 0 %}warn{% endif %}"><strong>{% if report.historical_count %}{{ report.historical_impact|floatformat:2 }} <small>lei</small>{% else %}—{% endif %}</strong><span>diferență față de referința istorică · {{ report.historical_count }} linii</span></article>
+</section>
+<section class="panel table-wrap">
+  <div class="panel-head"><div><h2>Achiziții pe furnizor</h2><p class="muted">Diferențele folosesc doar linii verificate și unități comparabile.</p></div></div>
+  <table><thead><tr><th>Furnizor</th><th>Achiziții</th><th>Documente</th><th>Acoperire date</th><th>Impact actual</th><th>Impact istoric</th><th>Ultima achiziție</th><th>Prospețime prețuri</th></tr></thead>
+  <tbody>{% for row in report.rows %}<tr>
+    <td><a href="?days={{ period }}&amp;supplier={{ row.supplier.pk }}"><strong>{{ row.supplier.name }}</strong></a><small>{{ row.product_count }} produse</small></td>
+    <td><strong>{{ row.purchase_total|floatformat:2 }} lei</strong><progress value="{{ row.share|floatformat:"2u" }}" max="100" aria-label="Ponderea achizițiilor"></progress></td>
+    <td>{{ row.document_count }}</td><td>{{ row.coverage|floatformat:0 }}%<small>{{ row.verified_count }} din {{ row.line_count }} linii</small></td>
+    <td>{% if row.current_count %}{{ row.current_impact|floatformat:2 }} lei<small>{{ row.current_count }} linii</small>{% else %}—{% endif %}</td>
+    <td>{% if row.historical_count %}{{ row.historical_impact|floatformat:2 }} lei<small>{{ row.historical_count }} linii</small>{% else %}—{% endif %}</td>
+    <td>{{ row.latest_purchase|date:"d.m.Y" }}</td><td>{{ row.fresh_products }} recente<small>{{ row.stale_products }} vechi</small></td>
+  </tr>{% empty %}<tr><td colspan="8" class="empty">Nu există achiziții în perioada aleasă.</td></tr>{% endfor %}</tbody></table>
+</section>
+<section class="panel table-wrap quality-panel">
+  <div class="panel-head"><div><h2>Evoluția costului pe produs</h2><p class="muted">Cost pe unitatea de bază, inclusiv transportul și reducerile alocate. Schimbarea necesită achiziții în cel puțin două zile diferite.</p></div></div>
+  <table><thead><tr><th>Produs și furnizor</th><th>Cantitate</th><th>Cost total</th><th>Primul preț</th><th>Ultimul preț</th><th>Medie ponderată</th><th>Schimbare</th></tr></thead><tbody>
+    {% for row in page_obj %}<tr><td><a href="{% url 'comparator:product_detail' row.product.pk %}"><strong>{{ row.product.name }}</strong></a><small>{{ row.supplier.name }}</small></td>
+      <td>{{ row.quantity|floatformat:-3 }} {{ row.product.base_unit }}</td><td>{{ row.spend|floatformat:2 }} lei</td>
+      <td>{{ row.first_price|floatformat:2 }}<small>{{ row.first_date|date:"d.m.Y" }}</small></td><td>{{ row.last_price|floatformat:2 }}<small>{{ row.last_date|date:"d.m.Y" }}</small></td>
+      <td>{{ row.average_price|floatformat:2 }} lei/{{ row.product.base_unit }}</td>
+      <td>{% if row.change_percent != None %}<strong class="money {% if row.change_percent > 0 %}mai_scump{% elif row.change_percent < 0 %}mai_ieftin{% endif %}">{{ row.change_percent|floatformat:1 }}%</strong>{% else %}—{% endif %}</td>
+    </tr>{% empty %}<tr><td colspan="7" class="empty">Confirmă liniile din documente pentru a obține evoluția prețurilor.</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+{% include "comparator/partials/pagination.html" %}
+<p class="muted">Referința istorică este ultima captură METRO înregistrată la data achiziției sau anterior. Valorile pozitive indică un cost suplimentar estimat, iar valorile negative o economie.</p>
+{% endblock %}

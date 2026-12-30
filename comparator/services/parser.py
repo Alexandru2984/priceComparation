@@ -72,8 +72,11 @@ TEXT FACTURĂ:
             "options": {"temperature": 0},
         },
         timeout=180,
+        allow_redirects=False,
     )
     response.raise_for_status()
+    if not 200 <= response.status_code < 300:
+        raise ValueError("Ollama a returnat o redirecționare neașteptată.")
     content = response.json()["message"]["content"]
     return json.loads(content).get("products", [])
 

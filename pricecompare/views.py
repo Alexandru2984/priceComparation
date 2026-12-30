@@ -1,8 +1,14 @@
 from decimal import Decimal
 
 from django.conf import settings
+from django.http import HttpResponse
 from django.shortcuts import redirect, render
+from django.templatetags.static import static
+from django.urls import reverse
+from django.views.decorators.http import require_safe
 from two_factor.views import LoginView as TwoFactorLoginView
+
+from .forms import PublicComparisonForm
 
 
 class PriceMatchLoginView(TwoFactorLoginView):
@@ -23,17 +29,23 @@ class PriceMatchLoginView(TwoFactorLoginView):
     }
 
 
+@require_safe
 def public_demo(request):
     if request.user.is_staff:
         return redirect("comparator:dashboard")
+    form = PublicComparisonForm(request.GET or {
+        "unit": "L", "quantity": "10", "size_a": "6", "price_a": "32.40", "size_b": "2", "price_b": "11.40",
+    })
+    comparison = form.comparison() if form.is_valid() else None
     return render(
         request,
         "public_demo.html",
         {
             "public_mode": True,
-            "mock_product_count": 126,
-            "mock_offer_count": 118,
-            "mock_review_count": 4,
+            "canonical_url": request.build_absolute_uri(reverse("public_demo")),
+            "social_image_url": request.build_absolute_uri(static("social-preview.png")),
+            "comparison_form": form,
+            "public_comparison": comparison,
             "mock_comparisons": [
                 {
                     "product": "Iaurt natur 400 g",
@@ -61,6 +73,29 @@ def public_demo(request):
                 },
             ],
         },
+    )
+
+
+
+@require_safe
+def robots_txt(request):
+    if settings.DEPLOYMENT_ENVIRONMENT == "staging":
+        return HttpResponse("User-agent: *\nDisallow: /\n", content_type="text/plain")
+    sitemap = request.build_absolute_uri(reverse("sitemap"))
+    return HttpResponse(
+        f"User-agent: *\nDisallow: /app/\nDisallow: /admin/\nDisallow: /account/\nSitemap: {sitemap}\n",
+        content_type="text/plain",
+    )
+
+
+@require_safe
+def sitemap(request):
+    if settings.DEPLOYMENT_ENVIRONMENT == "staging":
+        return HttpResponse(status=404)
+    return render(
+        request, "sitemap.xml",
+        {"canonical_url": request.build_absolute_uri(reverse("public_demo"))},
+        content_type="application/xml",
     )
 
 

@@ -1,3 +1,4 @@
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -5,8 +6,18 @@ from pathlib import Path
 from django.conf import settings
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
+from comparator.validators import MAX_IMAGE_PIXELS, MAX_PDF_PAGES
+
+MAX_OCR_PIXELS = 20_000_000
+MAX_OCR_SIDE = 12_000
+TESSERACT_TIMEOUT_SECONDS = 30
+
 
 class OCRUnavailable(RuntimeError):
+    pass
+
+
+class OCRTemporaryError(OCRUnavailable):
     pass
 
 
@@ -19,12 +30,21 @@ class OCRResult:
 
 
 def _prepare_image(image):
+    if image.width * image.height > MAX_IMAGE_PIXELS:
+        raise OCRUnavailable("Imaginea depășește limita de 40 megapixeli.")
     image = ImageOps.exif_transpose(image).convert("L")
+    scale = min(
+        max(1, 1800 / image.width),
+        MAX_OCR_SIDE / max(image.size),
+        math.sqrt(MAX_OCR_PIXELS / (image.width * image.height)),
+    )
+    if scale != 1:
+        image = image.resize(
+            (max(1, int(image.width * scale)), max(1, int(image.height * scale))),
+            Image.Resampling.LANCZOS,
+        )
     image = ImageOps.autocontrast(image)
     image = ImageEnhance.Contrast(image).enhance(1.4)
-    if image.width < 1800:
-        ratio = 1800 / image.width
-        image = image.resize((1800, int(image.height * ratio)))
     return image.filter(ImageFilter.SHARPEN)
 
 
@@ -71,7 +91,8 @@ def _tesseract_image(image):
         prepared = _prepare_image(image)
         candidates = []
         primary = pytesseract.image_to_string(
-            prepared, lang=settings.OCR_LANGUAGE, config="--oem 3 --psm 6 -c preserve_interword_spaces=1"
+            prepared, lang=settings.OCR_LANGUAGE, config="--oem 3 --psm 6 -c preserve_interword_spaces=1",
+            timeout=TESSERACT_TIMEOUT_SECONDS,
         )
         candidates.append(("PSM6", primary))
         if _quality_score(primary) < 70:
@@ -82,6 +103,7 @@ def _tesseract_image(image):
                     threshold,
                     lang=settings.OCR_LANGUAGE,
                     config="--oem 3 --psm 4 -c preserve_interword_spaces=1",
+                    timeout=TESSERACT_TIMEOUT_SECONDS,
                 ),
             ))
         if max(_quality_score(text) for _, text in candidates) < 55:
@@ -91,6 +113,7 @@ def _tesseract_image(image):
                     prepared,
                     lang=settings.OCR_LANGUAGE,
                     config="--oem 3 --psm 11 -c preserve_interword_spaces=1",
+                    timeout=TESSERACT_TIMEOUT_SECONDS,
                 ),
             ))
         strategy, text = max(candidates, key=lambda item: (_quality_score(item[1]), _ocr_quality(item[1])))
@@ -103,7 +126,9 @@ def _tesseract_image(image):
         raise OCRUnavailable("Tesseract nu este instalat sau nu se află în PATH.") from exc
     except pytesseract.pytesseract.TesseractError:
         try:
-            text = pytesseract.image_to_string(_prepare_image(image), lang="eng", config="--oem 3 --psm 6")
+            text = pytesseract.image_to_string(
+                prepared, lang="eng", config="--oem 3 --psm 6", timeout=TESSERACT_TIMEOUT_SECONDS
+            )
             score = _quality_score(text)
             return OCRResult(
                 text=text,
@@ -112,7 +137,11 @@ def _tesseract_image(image):
                 warnings=_image_warnings(image, score) + ["Limba OCR configurată a eșuat; s-a folosit engleză."],
             )
         except Exception as exc:
-            raise OCRUnavailable(f"Tesseract nu a putut procesa documentul: {exc}") from exc
+            raise OCRUnavailable("Tesseract nu a putut procesa documentul.") from exc
+    except RuntimeError as exc:
+        if isinstance(exc, OCRUnavailable):
+            raise
+        raise OCRTemporaryError("Tesseract a depășit timpul alocat sau a întâmpinat o eroare.") from exc
 
 
 def _native_pdf_text(page):
@@ -136,19 +165,39 @@ def extract_text_result(file_path):
 
             document = pdfium.PdfDocument(str(path))
             results = []
-            for page_number, page in enumerate(document, start=1):
-                native_text = _native_pdf_text(page)
-                if native_text:
-                    results.append(OCRResult(native_text, _quality_score(native_text), "NATIVE_PDF", []))
-                else:
-                    image = page.render(scale=2.2).to_pil()
-                    result = _tesseract_image(image)
-                    results.append(OCRResult(
-                        result.text,
-                        result.quality_score,
-                        result.strategy,
-                        [f"Pagina PDF {page_number}: {warning}" for warning in result.warnings],
-                    ))
+            try:
+                if len(document) > MAX_PDF_PAGES:
+                    raise OCRUnavailable(f"Un PDF poate avea maximum {MAX_PDF_PAGES} pagini.")
+                for page_number, page in enumerate(document, start=1):
+                    try:
+                        native_text = _native_pdf_text(page)
+                        if native_text:
+                            results.append(OCRResult(native_text, _quality_score(native_text), "NATIVE_PDF", []))
+                            continue
+                        width, height = page.get_size()
+                        if not all(math.isfinite(side) and side > 0 for side in (width, height)):
+                            raise OCRUnavailable("Dimensiunile paginii PDF sunt invalide.")
+                        scale = min(
+                            2.2,
+                            (MAX_OCR_SIDE - 1) / max(width, height),
+                            math.sqrt((MAX_OCR_PIXELS / width) / height) * 0.99,
+                        )
+                        bitmap = page.render(scale=scale)
+                        try:
+                            with bitmap.to_pil() as image:
+                                result = _tesseract_image(image)
+                        finally:
+                            bitmap.close()
+                        results.append(OCRResult(
+                            result.text,
+                            result.quality_score,
+                            result.strategy,
+                            [f"Pagina PDF {page_number}: {warning}" for warning in result.warnings],
+                        ))
+                    finally:
+                        page.close()
+            finally:
+                document.close()
             if not results:
                 return OCRResult("", 0, "PDF_EMPTY", ["PDF-ul nu conține pagini lizibile."])
             strategies = {result.strategy for result in results}
@@ -161,7 +210,7 @@ def extract_text_result(file_path):
         except OCRUnavailable:
             raise
         except Exception as exc:
-            raise OCRUnavailable(f"PDF-ul nu a putut fi citit: {exc}") from exc
+            raise OCRUnavailable("PDF-ul nu a putut fi citit.") from exc
 
     try:
         with Image.open(path) as image:
@@ -169,7 +218,7 @@ def extract_text_result(file_path):
     except OCRUnavailable:
         raise
     except Exception as exc:
-        raise OCRUnavailable(f"Imaginea nu a putut fi citită: {exc}") from exc
+        raise OCRUnavailable("Imaginea nu a putut fi citită.") from exc
 
 
 def extract_text(file_path):

@@ -46,6 +46,13 @@ class AccessControlTests(TestCase):
         response = self.client.get("/app/")
         self.assertRedirects(response, "/account/login/?next=/app/", fetch_redirect_response=False)
 
+    def test_operator_can_logout_using_the_public_account_route(self):
+        self.client.force_login(self.staff)
+        self.assertEqual(self.client.get("/account/logout/").status_code, 405)
+        response = self.client.post("/account/logout/")
+        self.assertRedirects(response, "/")
+        self.assertNotIn("_auth_user_id", self.client.session)
+
     def test_staff_user_can_open_private_app(self):
         self.client.force_login(self.staff)
         self.assertEqual(self.client.get("/app/").status_code, 200)
@@ -81,6 +88,37 @@ class AccessControlTests(TestCase):
         session[DEVICE_ID_SESSION_KEY] = device.persistent_id
         session.save()
         self.assertEqual(self.client.get("/admin/").status_code, 200)
+
+    @override_settings(MFA_REQUIRED=True)
+    def test_mandatory_mfa_cannot_be_disabled(self):
+        device = TOTPDevice.objects.create(user=self.staff, name="default", confirmed=True)
+        self.client.force_login(self.staff)
+        session = self.client.session
+        session[DEVICE_ID_SESSION_KEY] = device.persistent_id
+        session.save()
+        response = self.client.post("/account/two_factor/disable/", {"understand": "on"})
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(TOTPDevice.objects.filter(pk=device.pk).exists())
+        self.assertIn("Content-Security-Policy", response)
+        self.assertIn("no-store", response["Cache-Control"])
+
+    @override_settings(
+        TRUST_REVERSE_PROXY=True,
+        TRUSTED_REVERSE_PROXY_IPS={"127.0.0.1"},
+        SECURE_PROXY_SSL_HEADER=("HTTP_X_FORWARDED_PROTO", "https"),
+        SECURE_SSL_REDIRECT=True,
+    )
+    def test_untrusted_peer_cannot_spoof_https(self):
+        response = self.client.get("/", REMOTE_ADDR="198.51.100.8", HTTP_X_FORWARDED_PROTO="https")
+        self.assertEqual(response.status_code, 301)
+        response = self.client.get("/", REMOTE_ADDR="127.0.0.1", HTTP_X_FORWARDED_PROTO="https")
+        self.assertEqual(response.status_code, 200)
+
+    def test_public_demo_is_not_cached_across_sessions(self):
+        self.client.force_login(self.staff)
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("no-store", response["Cache-Control"])
 
     def test_security_headers_are_present(self):
         response = self.client.get("/")
@@ -145,6 +183,8 @@ class AccessControlTests(TestCase):
         client.force_login(self.staff)
         response = client.post("/app/furnizori/adauga/", {"name": "Atac CSRF"})
         self.assertEqual(response.status_code, 403)
+        self.assertIn("Content-Security-Policy", response)
+        self.assertIn("no-store", response["Cache-Control"])
         self.assertFalse(Supplier.objects.filter(name="Atac CSRF").exists())
 
     def test_axes_protects_primary_login_not_only_django_admin(self):

@@ -1,3 +1,4 @@
+import json
 import time
 import unicodedata
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ SEARCH_URL = f"{METRO_ORIGIN}/searchdiscover/articlesearch/search"
 DETAIL_URL = f"{METRO_ORIGIN}/evaluate.article.v1/betty-variants"
 HEADERS = {"User-Agent": "PriceMatch/1.0 store catalog scanner"}
 DETAIL_BATCH_SIZE = 40
+MAX_API_RESPONSE_BYTES = 20 * 1024 * 1024
 
 
 class MetroApiError(RuntimeError):
@@ -46,9 +48,18 @@ def _request_json(session, url, params=None, retries=3):
     last_error = None
     for attempt in range(max(1, retries)):
         try:
-            response = session.get(url, params=params, headers=HEADERS, timeout=(10, 60))
-            response.raise_for_status()
-            return response.json()
+            with session.get(
+                url, params=params, headers=HEADERS, timeout=(10, 60), stream=True, allow_redirects=False
+            ) as response:
+                response.raise_for_status()
+                if not 200 <= response.status_code < 300:
+                    raise ValueError("Unexpected METRO API redirect")
+                data = bytearray()
+                for chunk in response.iter_content(chunk_size=64 * 1024):
+                    data.extend(chunk)
+                    if len(data) > MAX_API_RESPONSE_BYTES:
+                        raise ValueError("METRO API response exceeds size limit")
+                return json.loads(data)
         except (requests.RequestException, ValueError) as exc:
             last_error = exc
             if attempt + 1 < max(1, retries):

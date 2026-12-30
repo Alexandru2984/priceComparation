@@ -1,23 +1,81 @@
 {% extends "base.html" %}
-{% block title %}Demo · PriceMatch{% endblock %}
+{% load static %}
+{% block title %}PriceMatch · Compară costul real al achizițiilor{% endblock %}
+{% block metadata %}
+  {% if deployment_environment == "staging" %}<meta name="robots" content="noindex,nofollow,noarchive">{% endif %}
+  <meta name="description" content="Compară prețurile pe kilogram, litru, bucată și bax cu calculatorul PriceMatch. Gestionează achizițiile, facturile și stocul magazinului.">
+  <link rel="canonical" href="{{ canonical_url }}">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="ro_RO">
+  <meta property="og:title" content="PriceMatch · Calculator de achiziții">
+  <meta property="og:description" content="Compară două oferte, cantități și pachete întregi pentru a vedea costul real.">
+  <meta property="og:url" content="{{ canonical_url }}">
+  <meta property="og:image" content="{{ social_image_url }}">
+  <meta property="og:image:alt" content="PriceMatch, compară costul achizițiilor">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+{% endblock %}
 {% block content %}
-<section class="hero">
-  <div>
-    <p class="eyebrow">Mod demonstrativ · fără date reale</p>
-    <h1>Compară prețurile înainte să cumperi marfa.</h1>
-    <p>Această pagină folosește exclusiv exemple statice. Facturile, furnizorii și prețurile reale sunt disponibile numai administratorului autentificat.</p>
+<section class="public-intro">
+  <div class="public-intro-copy">
+    <h1>Același produs.<br>Prețuri diferite.</h1>
+    <p>Compară prețul pe kilogram, litru sau bucată, ține evidența facturilor și cumpără marfa la costul potrivit.</p>
+    <div class="actions">
+      <a class="button primary" href="#calculator">Încearcă calculatorul</a>
+      <a class="button" href="{% url 'two_factor:login' %}?next={% url 'comparator:dashboard' %}">Intră în cont</a>
+    </div>
+    <p class="public-caption">Calculator gratuit, fără cont. Exemplele sunt demonstrative, fără date reale.</p>
   </div>
-  <div class="actions"><a class="button primary" href="{% url 'two_factor:login' %}?next={% url 'comparator:dashboard' %}">Autentificare administrator</a></div>
+  <div class="public-preview" aria-label="Exemplu de comparație între două ambalaje">
+    <div class="preview-heading"><span>Apă plată</span><strong>10 L necesari</strong></div>
+    <div class="preview-option"><div><strong>Bax 6 L</strong><small>2 pachete necesare</small></div><strong>64,80 lei</strong></div>
+    <div class="preview-option best"><div><strong>Sticlă 2 L</strong><small>5 pachete necesare</small></div><strong>57,00 lei</strong></div>
+    <div class="preview-saving"><span>Economie în acest exemplu</span><strong>7,80 lei</strong></div>
+  </div>
 </section>
-<section class="demo-notice"><strong>Date demonstrative</strong><span>Nicio valoare de mai jos nu provine din baza privată a magazinului.</span></section>
-<section class="stats">
-  <article><strong>{{ mock_product_count }}</strong><span>produse exemplu</span></article>
-  <article><strong>{{ mock_offer_count }}</strong><span>prețuri exemplu</span></article>
-  <article class="warn"><strong>{{ mock_review_count }}</strong><span>potriviri exemplu de verificat</span></article>
+<section class="panel public-calculator" id="calculator" data-public-calculator>
+  <header class="panel-head"><div><h2>Calculator de achiziții</h2><p class="muted">Compară două ambalaje pentru aceeași cantitate. Costul ține cont și de pachetele întregi pe care trebuie să le cumperi.</p></div></header>
+  <form method="get" action="#calculator" class="calculator-form" data-calculator-form>
+    <div class="calculator-quantity">
+      <div class="field"><label for="{{ comparison_form.unit.id_for_label }}">{{ comparison_form.unit.label }}</label>{{ comparison_form.unit }}{{ comparison_form.unit.errors }}</div>
+      <div class="field"><label for="{{ comparison_form.quantity.id_for_label }}">{{ comparison_form.quantity.label }}</label>{{ comparison_form.quantity }}{{ comparison_form.quantity.errors }}</div>
+      <div class="calculator-total-label">Cantitățile sunt exprimate în <strong data-unit-label>{{ comparison_form.unit.value }}</strong>.</div>
+    </div>
+    <div class="calculator-offers">
+      <fieldset><legend>Oferta A</legend>
+        <div class="field"><label for="{{ comparison_form.size_a.id_for_label }}">Cantitate per pachet</label>{{ comparison_form.size_a }}{{ comparison_form.size_a.errors }}</div>
+        <div class="field"><label for="{{ comparison_form.price_a.id_for_label }}">Preț per pachet (lei)</label>{{ comparison_form.price_a }}{{ comparison_form.price_a.errors }}</div>
+        <div class="offer-result"><span>Preț pe unitate</span><strong data-unit-price-a>{% if public_comparison %}{{ public_comparison.a.unit_price|floatformat:2 }} lei{% else %}—{% endif %}</strong></div>
+        <div class="offer-result"><span>Pachete necesare</span><strong data-packages-a>{{ public_comparison.a.packages|default_if_none:"—"|default:"—" }}</strong></div>
+        <div class="offer-result offer-total"><span>Cost total</span><strong data-total-a>{% if public_comparison %}{{ public_comparison.a.total|floatformat:2 }} lei{% else %}—{% endif %}</strong></div>
+      </fieldset>
+      <fieldset><legend>Oferta B</legend>
+        <div class="field"><label for="{{ comparison_form.size_b.id_for_label }}">Cantitate per pachet</label>{{ comparison_form.size_b }}{{ comparison_form.size_b.errors }}</div>
+        <div class="field"><label for="{{ comparison_form.price_b.id_for_label }}">Preț per pachet (lei)</label>{{ comparison_form.price_b }}{{ comparison_form.price_b.errors }}</div>
+        <div class="offer-result"><span>Preț pe unitate</span><strong data-unit-price-b>{% if public_comparison %}{{ public_comparison.b.unit_price|floatformat:2 }} lei{% else %}—{% endif %}</strong></div>
+        <div class="offer-result"><span>Pachete necesare</span><strong data-packages-b>{{ public_comparison.b.packages|default_if_none:"—"|default:"—" }}</strong></div>
+        <div class="offer-result offer-total"><span>Cost total</span><strong data-total-b>{% if public_comparison %}{{ public_comparison.b.total|floatformat:2 }} lei{% else %}—{% endif %}</strong></div>
+      </fieldset>
+    </div>
+    <div class="calculator-verdict" aria-live="polite">
+      <div><span>Diferența între oferte</span><strong data-difference>{% if public_comparison %}{{ public_comparison.difference|floatformat:2 }} lei{% else %}—{% endif %}</strong><p data-verdict>{% if public_comparison %}{% if public_comparison.winner %}Oferta {{ public_comparison.winner }} are costul mai mic.{% else %}Ambele oferte au același cost.{% endif %}{% else %}Completează valori valide pentru a calcula costul.{% endif %}</p></div>
+      <button type="submit" class="button">Calculează</button>
+    </div>
+  </form>
 </section>
-<section class="panel table-wrap">
+<section class="public-workflow">
+  <div><h2>De la factură la comandă</h2><p>Uneltele PriceMatch sunt construite pentru aprovizionare și gestiune de zi cu zi.</p></div>
+  <div class="workflow-grid">
+    <article><span class="workflow-mark">1</span><h3>Încarcă documentul</h3><p>Importă fotografii și PDF-uri. Confirmă produsele extrase prin OCR.</p></article>
+    <article><span class="workflow-mark">2</span><h3>Compară costurile</h3><p>Normalizează ambalajele, urmărește istoricul și pragurile de preț.</p></article>
+    <article><span class="workflow-mark">3</span><h3>Planifică necesarul</h3><p>Urmărește stocul, marja și bugetul listelor de cumpărături.</p></article>
+  </div>
+</section>
+<section class="panel table-wrap public-example" tabindex="0" role="region" aria-label="Exemple de comparații">
+  <div class="panel-head"><div><h2>Exemplu de comparație a facturilor</h2><p class="muted">Date demonstrative, fără date reale ale magazinului.</p></div></div>
   <table>
-    <thead><tr><th>Produs demonstrativ</th><th>Furnizor</th><th>Preț achiziție</th><th>Preț referință</th><th>Diferență</th></tr></thead>
+    <thead><tr><th>Produs</th><th>Furnizor</th><th>Preț achiziție</th><th>Preț referință</th><th>Diferență</th></tr></thead>
     <tbody>{% for row in mock_comparisons %}<tr>
       <td><strong>{{ row.product }}</strong></td><td>{{ row.supplier }}</td>
       <td>{{ row.invoice_price|floatformat:2 }} lei</td><td>{{ row.metro_price|floatformat:2 }} lei</td>
@@ -25,4 +83,12 @@
     </tr>{% endfor %}</tbody>
   </table>
 </section>
+<section class="public-faq">
+  <h2>Întrebări frecvente</h2>
+  <details><summary>Cum se calculează prețul pe kilogram, litru sau bucată?</summary><p>Împarte prețul pachetului la cantitatea pe care o conține. Calculatorul înmulțește prețul pachetului cu numărul de pachete întregi necesare pentru cantitatea aleasă.</p></details>
+  <details><summary>Pot compara baxuri cu ambalaje individuale?</summary><p>Da. Introdu cantitatea totală din fiecare ambalaj și prețul lui, folosind aceeași unitate pentru ambele oferte.</p></details>
+  <details><summary>Calculatorul afișează prețurile actuale ale magazinelor?</summary><p>Valorile din calculator sunt cele introduse de tine. Exemplele inițiale sunt demonstrative.</p></details>
+  <details><summary>Ce pot face într-un cont PriceMatch?</summary><p>Un cont autorizat oferă acces la documente, catalog, comparații pe baza ofertelor, stoc, alerte și liste de cumpărături.</p></details>
+</section>
 {% endblock %}
+{% block scripts %}<script src="{% static 'public_calculator.js' %}" defer></script>{% endblock %}

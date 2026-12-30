@@ -31,7 +31,7 @@ def pricematch_deployment_security(app_configs, **kwargs):
                 id="pricematch.E001",
             )
         )
-    if not settings.ALLOWED_HOSTS or "*" in settings.ALLOWED_HOSTS:
+    if not settings.ALLOWED_HOSTS or any(host == "*" or host.startswith(".") for host in settings.ALLOWED_HOSTS):
         issues.append(
             Error(
                 "DJANGO_ALLOWED_HOSTS trebuie să enumere explicit hosturile de producție.",
@@ -90,6 +90,16 @@ def pricematch_deployment_security(app_configs, **kwargs):
             Error(
                 "PRICEMATCH_ENVIRONMENT trebuie să fie production când DJANGO_PRODUCTION=1.",
                 id="pricematch.E007",
+            )
+        )
+    if settings.DEBUG:
+        issues.append(Error("DEBUG trebuie dezactivat în producție.", id="pricematch.E008"))
+    if not settings.MFA_REQUIRED and not settings.TESTING:
+        issues.append(
+            Warning(
+                "Autentificarea în doi pași nu este obligatorie în producție.",
+                hint="Activează MFA_REQUIRED=1 după verificarea accesului administratorilor.",
+                id="pricematch.W002",
             )
         )
     if settings.METRO_SELENIUM_ENABLED:

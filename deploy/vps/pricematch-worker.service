@@ -4,6 +4,7 @@ After=network-online.target postgresql.service
 Wants=network-online.target
 
 [Service]
+Environment=OMP_THREAD_LIMIT=2
 Type=simple
 User=pricematch
 Group=pricematch

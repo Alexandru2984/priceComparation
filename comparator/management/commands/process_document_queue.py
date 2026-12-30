@@ -4,6 +4,8 @@ import time
 from django.core.management.base import BaseCommand, CommandError
 from django.db import close_old_connections
 
+from comparator.models import OperationalHeartbeat
+from comparator.services.monitoring import WORKER_KEY, heartbeat
 from comparator.services.processing_queue import claim_next_job, process_claimed_job, recover_stale_jobs
 
 
@@ -32,21 +34,33 @@ class Command(BaseCommand):
         if recovered:
             self.stdout.write(f"Joburi abandonate recuperate: {recovered}")
 
-        while not should_stop:
-            # TestCase ține tranzacția de test pe conexiunea curentă. În modul
-            # normal, workerul rămâne activ și își reîmprospătează conexiunea.
+        last_heartbeat = 0.0
+        try:
+            while not should_stop:
+                if not options["once"]:
+                    close_old_connections()
+                    if time.monotonic() - last_heartbeat >= 60 or last_heartbeat == 0:
+                        recover_stale_jobs(options["stale_minutes"])
+                        heartbeat(WORKER_KEY)
+                        last_heartbeat = time.monotonic()
+                job = claim_next_job()
+                if job:
+                    if not options["once"]:
+                        heartbeat(WORKER_KEY, OperationalHeartbeat.State.RUNNING, job.pk)
+                    self.stdout.write(f"Procesez documentul #{job.invoice_id}, job #{job.pk}.")
+                    succeeded = process_claimed_job(job)
+                    self.stdout.write(
+                        self.style.SUCCESS(f"Job #{job.pk} finalizat.")
+                        if succeeded
+                        else self.style.ERROR(f"Job #{job.pk} a eșuat.")
+                    )
+                    if not options["once"]:
+                        heartbeat(WORKER_KEY)
+                        last_heartbeat = time.monotonic()
+                if options["once"]:
+                    break
+                if not job:
+                    time.sleep(options["poll_seconds"])
+        finally:
             if not options["once"]:
-                close_old_connections()
-            job = claim_next_job()
-            if job:
-                self.stdout.write(f"Procesez documentul #{job.invoice_id}, job #{job.pk}.")
-                succeeded = process_claimed_job(job)
-                self.stdout.write(
-                    self.style.SUCCESS(f"Job #{job.pk} finalizat.")
-                    if succeeded
-                    else self.style.ERROR(f"Job #{job.pk} a eșuat.")
-                )
-            if options["once"]:
-                break
-            if not job:
-                time.sleep(options["poll_seconds"])
+                heartbeat(WORKER_KEY, OperationalHeartbeat.State.STOPPED)

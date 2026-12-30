@@ -17,9 +17,13 @@ from comparator.models import (
     MetroOfferTier,
     PriceAlert,
     Product,
+    PurchaseOrder,
+    PurchaseOrderLine,
     ShoppingList,
     ShoppingListItem,
     StockMovement,
+    StocktakeLine,
+    StocktakeSession,
     Supplier,
     SupplierOffer,
 )
@@ -120,9 +124,15 @@ class CompleteDataExportTests(TestCase):
                 "Documente",
                 "Linii documente",
                 "Inventar",
+                "Loturi stoc",
                 "Mișcări stoc",
                 "Liste cumpărături",
                 "Alerte",
+                "Comenzi furnizori",
+                "Articole comandate",
+                "Recepții comenzi",
+                "Inventare fizice",
+                "Numărători inventar",
             ],
         )
         self.assertEqual(workbook["Produse"]["B2"].value, "'=WEBSERVICE(\"https://invalid.example\")")
@@ -130,6 +140,20 @@ class CompleteDataExportTests(TestCase):
         self.assertEqual(workbook["Linii documente"]["E2"].value, "'@Produs factură")
         self.assertEqual(workbook["Praguri METRO"]["C2"].value, 4)
         self.assertEqual(workbook["Inventar"]["D2"].value, 3)
+
+    def test_operational_export_includes_orders_and_stocktakes(self):
+        order = PurchaseOrder.objects.create(supplier=self.supplier)
+        PurchaseOrderLine.objects.create(order=order, product=self.product, quantity=2)
+        session = StocktakeSession.objects.create(name="=Inventar")
+        StocktakeLine.objects.create(session=session, item=self.product.inventory, expected_quantity=3, counted_quantity=2)
+        self.client.force_login(self.owner)
+        response = self.client.get("/app/exporturi/descarca/")
+        workbook = load_workbook(io.BytesIO(response.content), read_only=True)
+        self.assertEqual(workbook["Comenzi furnizori"]["B2"].value, "'=Furnizor formulă")
+        self.assertEqual(workbook["Articole comandate"]["D2"].value, 2)
+        self.assertEqual(workbook["Inventare fizice"]["B2"].value, "'=Inventar")
+        self.assertEqual(workbook["Numărători inventar"]["F2"].value, -1)
+        workbook.close()
 
     def test_date_filter_excludes_old_transactional_rows(self):
         MetroOffer.objects.create(

@@ -8,7 +8,8 @@
     <p>Încarcă facturile, compară pe kilogram, litru sau bucată și verifică doar potrivirile incerte.</p>
   </div>
   <div class="actions">
-    <a class="button primary" href="{% url 'comparator:invoice_create' %}">Adaugă factură sau bon</a>
+    <a class="button primary" href="{% url 'comparator:daily_board' %}">Activitățile de azi</a>
+    <a class="button" href="{% url 'comparator:invoice_create' %}">Adaugă factură sau bon</a>
     {% if request.user.is_superuser %}<a class="button" href="{% url 'comparator:metro_offer_create' %}">Adaugă preț METRO</a>{% endif %}
     <a class="button" href="{% url 'comparator:readiness' %}">Verifică sistemul</a>
   </div>
@@ -24,12 +25,22 @@
   <article class="{% if review_count %}warn{% endif %}"><strong>{{ review_count }}</strong><span>linii de verificat</span></article>
 </section>
 
+<section class="panel period-panel">
+  <div class="panel-head"><div><h2>Achiziții și diferențe de preț</h2><p class="muted">{{ start_date|date:"d.m.Y" }} – {{ end_date|date:"d.m.Y" }} · față de prețul METRO disponibil astăzi</p></div>
+    <nav class="period-tabs" aria-label="Perioada achizițiilor">{% for days in periods %}<a class="button small{% if days == period %} primary{% endif %}" href="?days={{ days }}"{% if days == period %} aria-current="page"{% endif %}>{{ days }} zile</a>{% endfor %}</nav>
+  </div>
+  <section class="stats compact-stats financial-stats">
+    <article><strong>{{ savings|floatformat:2 }} <small>lei</small></strong><span>economie estimată</span></article>
+    <article class="{% if extra_cost %}warn{% endif %}"><strong>{{ extra_cost|floatformat:2 }} <small>lei</small></strong><span>cost suplimentar estimat</span></article>
+    <article><strong>{{ comparison_coverage|floatformat:0 }}%</strong><span>{{ comparison_count }} din {{ total_lines }} linii comparate</span><progress value="{{ comparison_count }}" max="{{ total_lines|default:1 }}" aria-label="Acoperire comparații"></progress></article>
+  </section>
+</section>
 <section class="stats compact-stats">
-  <article class="{% if total_impact > 0 %}warn{% endif %}"><strong>{{ total_impact|floatformat:2 }}</strong><span>lei impact cumulat față de METRO</span></article>
-  <article class="{% if triggered_alerts %}warn{% endif %}"><strong>{{ triggered_alerts|length }}</strong><span>alerte declanșate</span></article>
+  <article class="{% if triggered_alerts %}warn{% endif %}"><strong>{{ triggered_alert_count }}</strong><span>alerte declanșate</span></article>
   <article class="{% if quality.total %}warn{% endif %}"><strong>{{ quality.total }}</strong><span>semnale de calitate a datelor</span></article>
 </section>
 {% if matching_quality.total %}<section class="sync-banner"><div><strong>Calitate potriviri: {% if matching_quality.observed_precision != None %}{{ matching_quality.observed_precision|floatformat:1 }}% confirmate fără corecție{% else %}în curs de măsurare{% endif %}</strong><span>{{ matching_quality.confirmed }} linii confirmate · {{ matching_quality.needs_review }} de verificat · scor mediu {{ matching_quality.average_score|floatformat:1 }}%</span></div><a class="button" href="{% url 'comparator:matching_quality' %}">Deschide centrul</a></section>{% endif %}
+{% if operational_incidents %}<section class="sync-banner"><div><strong>{{ operational_incidents }} incidente operaționale deschise</strong><span>Verifică starea workerului, backupurilor, stocului și accesului.</span></div><a class="button" href="{% url 'comparator:operations' %}">Centru de operare</a></section>{% endif %}
 {% if open_metro_anomalies %}<section class="sync-banner"><div><strong>{{ open_metro_anomalies }} abateri mari de preț METRO cer verificare</strong><span>Pragul elimină zgomotul obișnuit și scoate în față posibile schimbări de ambalaj sau capturi eronate.</span></div><a class="button" href="{% url 'comparator:metro_price_anomalies' %}">Verifică abaterile</a></section>{% endif %}
 
 <div class="grid two">
@@ -48,7 +59,7 @@
   </section>
 
   <section class="panel">
-    <div class="panel-head"><h2>Impact financiar</h2></div>
+    <div class="panel-head"><h2>Diferențe ale achizițiilor</h2></div>
     {% if comparisons %}
       <div class="list">
         {% for line, result in comparisons %}
@@ -66,6 +77,11 @@
   <section class="panel"><div class="panel-head"><h2>Alerte declanșate</h2><a href="{% url 'comparator:price_alert_list' %}">{% if request.user.is_superuser %}Configurează{% else %}Vezi toate{% endif %}</a></div><div class="list">{% for alert in triggered_alerts %}<a class="list-row" href="{% url 'comparator:product_detail' alert.product_id %}"><div><strong>{{ alert.product.name }}</strong><small>Prag {{ alert.target_price|floatformat:2 }} lei/{{ alert.product.base_unit }}</small></div><span class="badge processed">PREȚ BUN</span></a>{% empty %}<div class="empty">Nicio alertă declanșată.</div>{% endfor %}</div></section>
   <section class="panel"><div class="panel-head"><h2>Schimbări recente METRO</h2></div><div class="list">{% for change in metro_changes %}<a class="list-row" href="{% url 'comparator:product_detail' change.offer.product_id %}"><div><strong>{{ change.offer.product.name }}</strong><small>{{ change.previous.price_gross|floatformat:2 }} → {{ change.offer.price_gross|floatformat:2 }} lei/pachet</small></div><span class="money {% if change.percent < 0 %}mai_ieftin{% else %}mai_scump{% endif %}">{{ change.percent|floatformat:1 }}%</span></a>{% empty %}<div class="empty">Nu există încă două capturi comparabile.</div>{% endfor %}</div></section>
 </div>
+
+{% if supplier_rows %}<section class="panel quality-panel table-wrap"><div class="panel-head"><h2>Furnizori cu cele mai mari diferențe de cost</h2></div>
+<table><thead><tr><th>Furnizor</th><th>Linii comparate</th><th>Cost suplimentar estimat</th><th>Diferență netă</th></tr></thead><tbody>
+{% for row in supplier_rows %}<tr><td><strong>{{ row.name }}</strong></td><td>{{ row.lines }}</td><td>{{ row.extra_cost|floatformat:2 }} lei</td><td>{{ row.net_impact|floatformat:2 }} lei</td></tr>{% endfor %}
+</tbody></table></section>{% endif %}
 
 {% if quality.total %}<section class="panel quality-panel"><div class="panel-head"><h2>Calitatea catalogului</h2></div><div class="quality-grid"><span><strong>{{ quality.duplicates }}</strong> posibile duplicate</span><span><strong>{{ quality.missing_prices }}</strong> fără preț</span><span><strong>{{ quality.missing_categories }}</strong> fără categorie</span><span><strong>{{ quality.suspicious_prices }}</strong> prețuri suspecte</span></div></section>{% endif %}
 {% if recent_automation %}<section class="panel quality-panel"><div class="panel-head"><h2>Automatizări recente</h2></div><div class="list">{% for run in recent_automation %}<div class="list-row"><div><strong>{{ run.get_kind_display }}</strong><small>{{ run.summary|default:"În curs" }}{% if run.metro_job_id %} · scanarea #{{ run.metro_job_id }}{% endif %}</small></div><span class="badge {{ run.status|lower }}">{{ run.get_status_display }}</span></div>{% endfor %}</div></section>{% endif %}

@@ -7,15 +7,16 @@ from django.core.cache import cache
 from django.db.models import Avg, Count, Max, Prefetch, Q
 from django.utils import timezone
 
-from comparator.models import InvoiceLine, MetroOffer, Product, SupplierOffer
+from comparator.models import Invoice, InvoiceLine, MetroOffer, Product, SupplierOffer
 
+from .invoices import prime_invoice_merchandise_totals
 from .matching import normalize_name
 
 
 def current_metro_offers_prefetch(lookup="metro_offers"):
     return Prefetch(
         lookup,
-        queryset=MetroOffer.objects.filter(active=True).prefetch_related("volume_tiers"),
+        queryset=MetroOffer.objects.filter(active=True, valid_from__lte=timezone.localdate()).prefetch_related("volume_tiers"),
     )
 
 
@@ -26,7 +27,7 @@ def source_option_prefetches(prefix=""):
         Prefetch(
             f"{prefix}supplier_offers",
             queryset=(
-                SupplierOffer.objects.filter(valid_from__gte=cutoff)
+                SupplierOffer.objects.filter(valid_from__range=(cutoff, timezone.localdate()))
                 .select_related("supplier", "invoice_line")
                 .order_by("supplier_id", "-valid_from", "price_per_base_unit")
             ),
@@ -45,7 +46,7 @@ def _catalog_cache_key(prefix):
 
 def current_source_options(product, quantity=None):
     options = []
-    metro = product.current_metro_offer(quantity)
+    metro = product.current_metro_offer(quantity, minimize_total=quantity is not None)
     if metro:
         package_count = metro.package_count_for_quantity(quantity)
         package_price = metro.price_for_packages(package_count)
@@ -55,6 +56,8 @@ def current_source_options(product, quantity=None):
                 "source": metro.source,
                 "price": package_price / metro.total_base_quantity,
                 "package_count": package_count,
+                "package_quantity": metro.total_base_quantity,
+                "package_price": package_price,
                 "volume_applied": package_price != metro.price_gross,
                 "total": package_count * package_price if quantity is not None else None,
                 "valid_from": metro.valid_from,
@@ -66,7 +69,7 @@ def current_source_options(product, quantity=None):
         cutoff = timezone.localdate() - timedelta(days=settings.SUPPLIER_PRICE_MAX_AGE_DAYS)
         offers = (
             product.supplier_offers.select_related("supplier", "invoice_line")
-            .filter(valid_from__gte=cutoff)
+            .filter(valid_from__range=(cutoff, timezone.localdate()))
             .order_by("supplier_id", "-valid_from", "price_per_base_unit")
         )
     seen = set()
@@ -105,6 +108,25 @@ def current_source_options(product, quantity=None):
     )
 
 
+
+def purchase_comparisons(start_date, end_date):
+    lines = (
+        InvoiceLine.objects.filter(invoice__issued_at__range=(start_date, end_date))
+        .exclude(invoice__document_type=Invoice.DocumentType.PRICE_LIST)
+        .select_related("invoice", "invoice__supplier", "matched_product")
+        .prefetch_related(current_metro_offers_prefetch("matched_product__metro_offers"))
+    )
+    lines = prime_invoice_merchandise_totals(lines)
+    rows = []
+    for line in lines:
+        if line.needs_review or not line.matched_product_id:
+            continue
+        result = line.comparison()
+        if result:
+            rows.append((line, result))
+    return rows, len(lines)
+
+
 def shopping_recommendation(item):
     options = current_source_options(item.product, item.quantity)
     if not options:
@@ -119,13 +141,11 @@ def shopping_recommendation(item):
     }
 
 
-def profitability_analysis(inventory_item):
-    options = current_source_options(inventory_item.product)
-    best = options[0] if options else None
-    retail_gross = inventory_item.retail_price_gross
+def calculate_profitability(*, cost_per_base_gross, retail_gross, retail_unit_size,
+                            purchase_vat_rate, retail_vat_rate, expected_waste_percent,
+                            target_margin_percent):
     result = {
-        "source": best["source"] if best else None,
-        "cost_per_base_gross": best["price"] if best else None,
+        "cost_per_base_gross": cost_per_base_gross,
         "cost_per_sale_gross": None,
         "cost_per_sale_net": None,
         "effective_cost_net": None,
@@ -136,15 +156,15 @@ def profitability_analysis(inventory_item):
         "recommended_retail_gross": None,
         "status": "INCOMPLETE",
     }
-    if not best or retail_gross is None:
+    if cost_per_base_gross is None or retail_gross is None:
         return result
 
     hundred = Decimal("100")
-    cost_gross = best["price"] * inventory_item.retail_unit_size
-    purchase_vat_divisor = Decimal("1") + inventory_item.purchase_vat_rate / hundred
-    retail_vat_divisor = Decimal("1") + inventory_item.retail_vat_rate / hundred
-    sellable_fraction = Decimal("1") - inventory_item.expected_waste_percent / hundred
-    target_fraction = Decimal("1") - inventory_item.target_margin_percent / hundred
+    cost_gross = cost_per_base_gross * retail_unit_size
+    purchase_vat_divisor = Decimal("1") + purchase_vat_rate / hundred
+    retail_vat_divisor = Decimal("1") + retail_vat_rate / hundred
+    sellable_fraction = Decimal("1") - expected_waste_percent / hundred
+    target_fraction = Decimal("1") - target_margin_percent / hundred
     cost_net = cost_gross / purchase_vat_divisor
     effective_cost_net = cost_net / sellable_fraction
     retail_net = retail_gross / retail_vat_divisor
@@ -166,10 +186,46 @@ def profitability_analysis(inventory_item):
                 "LOSS"
                 if margin_amount < 0
                 else "BELOW_TARGET"
-                if margin_percent < inventory_item.target_margin_percent
+                if margin_percent < target_margin_percent
                 else "ON_TARGET"
             ),
         }
+    )
+    return result
+
+
+
+def profitability_analysis(inventory_item):
+    options = current_source_options(inventory_item.product)
+    best = options[0] if options else None
+    result = calculate_profitability(
+        cost_per_base_gross=best["price"] if best else None,
+        retail_gross=inventory_item.retail_price_gross,
+        retail_unit_size=inventory_item.retail_unit_size,
+        purchase_vat_rate=inventory_item.purchase_vat_rate,
+        retail_vat_rate=inventory_item.retail_vat_rate,
+        expected_waste_percent=inventory_item.expected_waste_percent,
+        target_margin_percent=inventory_item.target_margin_percent,
+    )
+    result["source"] = best["source"] if best else None
+    return result
+
+
+def margin_scenario(*, fixed_costs, expected_units, **inputs):
+    result = calculate_profitability(**inputs)
+    contribution = result["margin_amount_net"]
+    result["waste_cost_net"] = result["effective_cost_net"] - result["cost_per_sale_net"]
+    result["recommended_retail_gross"] = result["recommended_retail_gross"].quantize(
+        Decimal("0.01"), rounding=ROUND_CEILING
+    )
+    result["break_even_units"] = (
+        (fixed_costs / contribution).to_integral_value(rounding=ROUND_CEILING)
+        if fixed_costs is not None and contribution > 0 else None
+    )
+    result["period_contribution"] = contribution * expected_units if expected_units is not None else None
+    result["period_result"] = (
+        result["period_contribution"] - fixed_costs
+        if result["period_contribution"] is not None and fixed_costs is not None else None
     )
     return result
 

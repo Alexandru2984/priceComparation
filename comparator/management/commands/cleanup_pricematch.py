@@ -15,6 +15,7 @@ from comparator.models import (
     MetroScrapedProduct,
     MetroScrapeJob,
     MetroScrapeTerm,
+    OperationalIncident,
 )
 
 
@@ -77,6 +78,7 @@ class Command(BaseCommand):
         targets = {
             "expired_sessions": Session.objects.filter(expire_date__lt=now),
             "activity_logs": ActivityLog.objects.filter(created_at__lt=activity_cutoff),
+            "resolved_incidents": OperationalIncident.objects.filter(resolved_at__lt=activity_cutoff),
             "scraped_products": MetroScrapedProduct.objects.filter(job__in=terminal_scrapes),
             "scrape_terms": MetroScrapeTerm.objects.filter(job__in=terminal_scrapes),
             "processing_jobs": terminal_processing,

@@ -10,6 +10,22 @@ document.querySelectorAll("[data-product-autocomplete]").forEach((root) => {
     search.setAttribute("aria-expanded", "false");
   };
 
+  const selectProduct = (id, label) => {
+    hidden.value = id;
+    search.value = label;
+    search.dataset.selectedLabel = label;
+    close();
+  };
+
+  root.closest("[data-match-review]")?.querySelectorAll("[data-match-candidate-id]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (controller) controller.abort();
+      window.clearTimeout(timer);
+      selectProduct(button.dataset.matchCandidateId, button.dataset.matchCandidateLabel);
+      search.focus();
+    });
+  });
+
   const show = (products) => {
     results.replaceChildren();
     if (!products.length) {
@@ -24,10 +40,7 @@ document.querySelectorAll("[data-product-autocomplete]").forEach((root) => {
       button.setAttribute("role", "option");
       button.textContent = product.label;
       button.addEventListener("click", () => {
-        hidden.value = product.id;
-        search.value = product.label;
-        search.dataset.selectedLabel = product.label;
-        close();
+        selectProduct(product.id, product.label);
       });
       results.appendChild(button);
     });

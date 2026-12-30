@@ -489,7 +489,7 @@ class OCRAndBackupTests(TestCase):
                 tarfile.TarInfo("link"),
                 tarfile.TarInfo("device"),
             ):
-                archive = type("Archive", (), {"getmembers": lambda self, item=member: [item]})()
+                archive = type("Archive", (), {"__iter__": lambda self, item=member: iter([item])})()
                 if member.name == "link":
                     member.type = tarfile.SYMTYPE
                 elif member.name == "device":

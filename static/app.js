@@ -1,3 +1,57 @@
+(() => {
+  const toggle = document.querySelector("[data-nav-toggle]");
+  const nav = document.getElementById("workspace-nav");
+  if (!toggle || !nav) return;
+  const header = toggle.closest(".workspace-topbar");
+  const groups = nav.querySelectorAll(".nav-group");
+  const mobile = window.matchMedia("(max-width: 1000px)");
+
+  const setOpen = (open) => {
+    toggle.setAttribute("aria-expanded", String(open));
+    nav.hidden = mobile.matches && !open;
+    if (!open) groups.forEach((group) => { group.open = false; });
+  };
+  header.classList.add("nav-ready");
+  setOpen(!mobile.matches);
+  toggle.addEventListener("click", () => setOpen(toggle.getAttribute("aria-expanded") !== "true"));
+  mobile.addEventListener("change", () => setOpen(!mobile.matches));
+  groups.forEach((group) => group.addEventListener("toggle", () => {
+    if (group.open) groups.forEach((other) => { if (other !== group) other.open = false; });
+  }));
+  nav.querySelectorAll("a[href]").forEach((link) => {
+    if (new URL(link.href).pathname === location.pathname) {
+      link.setAttribute("aria-current", "page");
+      link.closest(".nav-group")?.classList.add("current-group");
+    }
+  });
+  document.addEventListener("click", (event) => {
+    if (!header.contains(event.target)) {
+      groups.forEach((group) => { group.open = false; });
+      setOpen(!mobile.matches);
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    const activeGroup = Array.from(groups).find((group) => group.open);
+    if (activeGroup) {
+      activeGroup.open = false;
+      activeGroup.querySelector("summary").focus();
+    } else if (mobile.matches && !nav.hidden) {
+      setOpen(false);
+      toggle.focus();
+    }
+  });
+})();
+
+document.querySelectorAll(".table-wrap").forEach((region) => {
+  if (!region.hasAttribute("tabindex")) region.tabIndex = 0;
+  if (!region.hasAttribute("role")) region.setAttribute("role", "region");
+  if (!region.hasAttribute("aria-label")) {
+    const heading = region.querySelector("h2");
+    region.setAttribute("aria-label", heading?.textContent.trim() || "Tabel cu derulare orizontală");
+  }
+});
+
 document.querySelectorAll("form[data-confirm]").forEach((form) => {
   form.addEventListener("submit", (event) => {
     if (!window.confirm(form.dataset.confirm)) event.preventDefault();
@@ -116,3 +170,10 @@ document.querySelectorAll("[data-document-upload]").forEach((uploadArea) => {
     }
   });
 });
+
+
+if (window.isSecureContext && "serviceWorker" in navigator && document.body.classList.contains("workspace-page")) {
+  navigator.serviceWorker.register("/service-worker.js", {scope: "/"}).catch(() => {
+    // The application remains available normally if installation is unsupported.
+  });
+}

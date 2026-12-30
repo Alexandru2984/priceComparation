@@ -4,11 +4,16 @@ from . import (
     views,
     views_admin,
     views_catalog,
+    views_commercial,
+    views_daily,
     views_documents,
     views_inventory,
     views_metro,
     views_notifications,
+    views_profitability,
+    views_purchases,
     views_reports,
+    views_stocktakes,
     views_suppliers,
 )
 from .auth import app_admin_required, staff_member_required
@@ -17,6 +22,7 @@ app_name = "comparator"
 
 urlpatterns = [
     path("", staff_member_required(views.dashboard), name="dashboard"),
+    path("azi/", staff_member_required(views_daily.daily_board), name="daily_board"),
     path("jurnal/", app_admin_required(views_admin.activity_log), name="activity_log"),
     path("exporturi/", app_admin_required(views_admin.data_export_index), name="data_export_index"),
     path(
@@ -25,6 +31,7 @@ urlpatterns = [
         name="data_export_download",
     ),
     path("operare/", app_admin_required(views_admin.operations), name="operations"),
+    path("operare/verifica/", app_admin_required(views_admin.operations_check), name="operations_check"),
     path("stare/", staff_member_required(views_admin.readiness), name="readiness"),
     path(
         "rapoarte/saptamanal/",
@@ -46,7 +53,16 @@ urlpatterns = [
         staff_member_required(views_reports.ocr_evaluation),
         name="ocr_evaluation",
     ),
+    path("rapoarte/comercial/", staff_member_required(views_commercial.commercial), name="commercial_report"),
+    path("rapoarte/comercial/export/", staff_member_required(views_commercial.commercial), {"export": True}, name="commercial_report_export"),
     path("furnizori/", staff_member_required(views_suppliers.supplier_list), name="supplier_list"),
+    path("furnizori/analiza/", staff_member_required(views_reports.supplier_report), name="supplier_report"),
+    path(
+        "furnizori/analiza/export/",
+        staff_member_required(views_reports.supplier_report),
+        {"export": True},
+        name="supplier_report_export",
+    ),
     path(
         "configurare/import-initial/",
         app_admin_required(views_suppliers.initial_import_create),
@@ -145,6 +161,8 @@ urlpatterns = [
         staff_member_required(views_inventory.shopping_list_edit),
         name="shopping_list_edit",
     ),
+    path("cumparaturi/<int:pk>/arhiva/", staff_member_required(views_inventory.shopping_list_archive), name="shopping_list_archive"),
+    path("cumparaturi/<int:pk>/copiaza/", staff_member_required(views_inventory.shopping_list_duplicate), name="shopping_list_duplicate"),
     path(
         "cumparaturi/articol/<int:pk>/bifeaza/",
         staff_member_required(views_inventory.shopping_list_item_toggle),
@@ -155,7 +173,21 @@ urlpatterns = [
         staff_member_required(views_inventory.shopping_list_item_delete),
         name="shopping_list_item_delete",
     ),
+    path("comenzi/", staff_member_required(views_purchases.order_index), name="purchase_order_index"),
+    path("cumparaturi/<int:pk>/comanda/", staff_member_required(views_purchases.order_create), name="purchase_order_create"),
+    path("comenzi/<int:pk>/", staff_member_required(views_purchases.order_detail), name="purchase_order_detail"),
+    path("comenzi/<int:pk>/export/", staff_member_required(views_purchases.order_export), name="purchase_order_export"),
+    path("comenzi/<int:pk>/actiune/", staff_member_required(views_purchases.order_action), name="purchase_order_action"),
+    path("stoc/inventare/", staff_member_required(views_stocktakes.stocktake_index), name="stocktake_index"),
+    path("stoc/inventare/<int:pk>/", staff_member_required(views_stocktakes.stocktake_detail), name="stocktake_detail"),
+    path("stoc/inventare/<int:pk>/numara/<int:item_pk>/", staff_member_required(views_stocktakes.stocktake_count), name="stocktake_count"),
+    path("stoc/inventare/<int:pk>/linie/<int:line_pk>/sterge/", staff_member_required(views_stocktakes.stocktake_remove), name="stocktake_remove"),
+    path("stoc/inventare/<int:pk>/inchide/", app_admin_required(views_stocktakes.stocktake_close), name="stocktake_close"),
     path("stoc/", staff_member_required(views_inventory.inventory_index), name="inventory_index"),
+    path("stoc/<int:pk>/", staff_member_required(views_inventory.inventory_item_detail), name="inventory_item_detail"),
+    path("stoc/<int:pk>/loturi/adauga/", app_admin_required(views_inventory.inventory_lot_create), name="inventory_lot_create"),
+    path("stoc/loturi/<int:pk>/elibereaza/", app_admin_required(views_inventory.inventory_lot_release), name="inventory_lot_release"),
+    path("stoc/<int:pk>/inventar-fizic/", app_admin_required(views_inventory.inventory_count_record), name="inventory_count_record"),
     path(
         "stoc/vanzari/importa/",
         app_admin_required(views_inventory.sales_import_create),
@@ -176,6 +208,7 @@ urlpatterns = [
         app_admin_required(views_inventory.sales_import_line_edit),
         name="sales_import_line_edit",
     ),
+    path("marje/simulator/", staff_member_required(views_profitability.simulator), name="profitability_simulator"),
     path("marje/", staff_member_required(views_inventory.margin_analysis), name="margin_analysis"),
     path(
         "stoc/reaprovizionare/",
@@ -252,6 +285,7 @@ urlpatterns = [
         name="metro_scrape_import",
     ),
     path("facturi/", staff_member_required(views_documents.invoice_list), name="invoice_list"),
+    path("facturi/<int:pk>/job/<int:job_pk>/anuleaza/", staff_member_required(views_documents.invoice_job_cancel), name="invoice_job_cancel"),
     path("facturi/inbox/", staff_member_required(views_documents.document_inbox), name="document_inbox"),
     path("facturi/adauga/", staff_member_required(views_documents.invoice_create), name="invoice_create"),
     path("facturi/<int:pk>/", staff_member_required(views_documents.invoice_detail), name="invoice_detail"),

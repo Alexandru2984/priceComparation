@@ -3,6 +3,7 @@ import logging
 from decimal import Decimal
 from urllib.parse import urlparse
 
+import requests
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -14,11 +15,35 @@ logger = logging.getLogger(__name__)
 
 
 def is_allowed_push_endpoint(endpoint):
-    parsed = urlparse(endpoint or "")
-    hostname = (parsed.hostname or "").lower()
-    if parsed.scheme != "https" or not hostname or parsed.username or parsed.password:
+    if not endpoint or len(endpoint) > 1000 or any(
+        character.isspace() or ord(character) < 32 or ord(character) == 127 or character == "\\"
+        for character in endpoint
+    ):
+        return False
+    try:
+        parsed = urlparse(endpoint)
+        hostname = (parsed.hostname or "").lower()
+        if (
+            parsed.scheme != "https"
+            or not hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.port not in {None, 443}
+            or parsed.fragment
+            or not parsed.path
+        ):
+            return False
+    except ValueError:
         return False
     return any(hostname == allowed or hostname.endswith(f".{allowed}") for allowed in settings.WEBPUSH_ALLOWED_HOSTS)
+
+
+class PushSession(requests.Session):
+    """Keep VAPID credentials and requests confined to the validated endpoint."""
+
+    def request(self, method, url, **kwargs):
+        kwargs["allow_redirects"] = False
+        return super().request(method, url, **kwargs)
 
 
 def webpush_configured():
@@ -29,17 +54,19 @@ def send_push(subscription, payload):
     if not subscription.active or not webpush_configured() or not is_allowed_push_endpoint(subscription.endpoint):
         return False
     try:
-        webpush(
-            subscription_info={
-                "endpoint": subscription.endpoint,
-                "keys": {"p256dh": subscription.p256dh, "auth": subscription.auth},
-            },
-            data=json.dumps(payload, ensure_ascii=False),
-            vapid_private_key=settings.WEBPUSH_VAPID_PRIVATE_KEY,
-            vapid_claims={"sub": settings.WEBPUSH_VAPID_SUBJECT},
-            ttl=3600,
-            timeout=12,
-        )
+        with PushSession() as session:
+            webpush(
+                subscription_info={
+                    "endpoint": subscription.endpoint,
+                    "keys": {"p256dh": subscription.p256dh, "auth": subscription.auth},
+                },
+                data=json.dumps(payload, ensure_ascii=False),
+                vapid_private_key=settings.WEBPUSH_VAPID_PRIVATE_KEY,
+                vapid_claims={"sub": settings.WEBPUSH_VAPID_SUBJECT},
+                ttl=3600,
+                timeout=12,
+                requests_session=session,
+            )
     except WebPushException as exc:
         status_code = getattr(exc.response, "status_code", None)
         if status_code in {404, 410}:
@@ -48,7 +75,7 @@ def send_push(subscription, payload):
         logger.warning("Web Push failed for subscription %s: status=%s", subscription.pk, status_code)
         return False
     except Exception:
-        logger.exception("Unexpected Web Push failure for subscription %s", subscription.pk)
+        logger.warning("Unexpected Web Push failure for subscription %s", subscription.pk)
         return False
     return True
 

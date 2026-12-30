@@ -1,4 +1,4 @@
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
@@ -40,8 +40,9 @@ class MetroSitemapTests(TestCase):
         session = Mock()
 
         def response(content):
-            result = Mock(content=content)
-            result.raise_for_status.return_value = None
+            result = MagicMock(status_code=200)
+            result.__enter__.return_value = result
+            result.iter_content.return_value = [content]
             return result
 
         session.get.side_effect = [response(index), response(part)]
@@ -52,6 +53,17 @@ class MetroSitemapTests(TestCase):
         self.assertEqual(products[0].external_id, "BTY-1")
         self.assertEqual(session.get.call_count, 2)
         self.assertEqual(session.get.call_args_list[0].args[0], METRO_SITEMAP_URL)
+        self.assertFalse(session.get.call_args_list[0].kwargs["allow_redirects"])
+
+    def test_sitemap_rejects_redirect_without_following_it(self):
+        session = Mock()
+        response = MagicMock(status_code=302)
+        response.__enter__.return_value = response
+        session.get.return_value = response
+        with self.assertRaises(MetroSitemapError):
+            fetch_metro_sitemap_products(session=session)
+        session.get.assert_called_once()
+        response.iter_content.assert_not_called()
 
     def test_sitemap_rejects_xml_entities(self):
         malicious_xml = b"""<!DOCTYPE urlset [

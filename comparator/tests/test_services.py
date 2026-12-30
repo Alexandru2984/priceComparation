@@ -10,7 +10,14 @@ from PIL import Image, ImageDraw, ImageFont
 from comparator.models import Invoice, InvoiceLine, Product, Supplier
 from comparator.services.invoices import process_invoice, sync_metro_offer_from_line
 from comparator.services.matching import apply_match, normalize_name, rank_product_candidates, suggest_product
-from comparator.services.ocr import OCRResult, extract_text, extract_text_result
+from comparator.services.ocr import (
+    MAX_OCR_PIXELS,
+    MAX_OCR_SIDE,
+    OCRResult,
+    _prepare_image,
+    extract_text,
+    extract_text_result,
+)
 from comparator.services.parser import parse_heuristic, parse_invoice_text
 
 
@@ -201,6 +208,31 @@ class InvoiceProcessingTests(TestCase):
 
 
 class OCRIntegrationTests(TestCase):
+    def test_narrow_receipt_does_not_expand_to_unbounded_image(self):
+        with Image.new("RGB", (10, 10_000), "white") as image:
+            prepared = _prepare_image(image)
+            self.assertLessEqual(max(prepared.size), MAX_OCR_SIDE)
+            self.assertLessEqual(prepared.width * prepared.height, MAX_OCR_PIXELS)
+
+    @patch("comparator.services.ocr._tesseract_image")
+    @patch("pypdfium2.PdfDocument")
+    def test_large_pdf_page_render_is_bounded_and_resources_are_closed(self, pdf_document, tesseract):
+        page = MagicMock()
+        page.get_size.return_value = (100_000, 100_000)
+        page.get_textpage.return_value.get_text_range.return_value = ""
+        bitmap = page.render.return_value
+        bitmap.to_pil.return_value = Image.new("RGB", (20, 20))
+        pdf_document.return_value.__iter__.return_value = iter([page])
+        pdf_document.return_value.__len__.return_value = 1
+        tesseract.return_value = OCRResult("Test", 80, "TEST", [])
+        result = extract_text_result("large.pdf")
+        scale = page.render.call_args.kwargs["scale"]
+        self.assertLessEqual((100_000 * scale) ** 2, MAX_OCR_PIXELS)
+        self.assertEqual(result.text, "Test")
+        bitmap.close.assert_called_once()
+        page.close.assert_called_once()
+        pdf_document.return_value.close.assert_called_once()
+
     @patch("comparator.services.ocr._tesseract_image")
     def test_heic_is_decoded_before_local_ocr(self, tesseract):
         def inspect_image(image):
@@ -243,7 +275,8 @@ class OCRIntegrationTests(TestCase):
         text_page.get_text_range.return_value = embedded
         page = MagicMock()
         page.get_textpage.return_value = text_page
-        pdf_document.return_value = [page]
+        pdf_document.return_value.__iter__.return_value = iter([page])
+        pdf_document.return_value.__len__.return_value = 1
         with TemporaryDirectory() as directory:
             path = Path(directory) / "digital.pdf"
             path.write_bytes(b"%PDF-test")
@@ -261,7 +294,8 @@ class OCRIntegrationTests(TestCase):
         text_page.get_text_range.return_value = embedded
         page = MagicMock()
         page.get_textpage.return_value = text_page
-        pdf_document.return_value = [page]
+        pdf_document.return_value.__iter__.return_value = iter([page])
+        pdf_document.return_value.__len__.return_value = 1
         with TemporaryDirectory() as directory:
             path = Path(directory) / "digital.pdf"
             path.write_bytes(b"%PDF-test")

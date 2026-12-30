@@ -1,7 +1,3 @@
-import shutil
-from datetime import datetime
-from pathlib import Path
-
 import requests
 from django.conf import settings
 from django.db import connection
@@ -9,6 +5,8 @@ from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
 from comparator.models import MetroProductState, MetroScrapeJob
+
+from .monitoring import backup_check, disk_check
 
 
 def _check(name, status, detail, action=""):
@@ -25,8 +23,8 @@ def _database_check():
         engine = "PostgreSQL" if connection.vendor == "postgresql" else connection.vendor
         status = "OK" if connection.vendor == "postgresql" else "WARN"
         return _check("Bază de date", status, f"{engine} conectat · schema este la zi.")
-    except Exception as exc:
-        return _check("Bază de date", "ERROR", f"Conectarea a eșuat: {str(exc)[:180]}")
+    except Exception:
+        return _check("Bază de date", "ERROR", "Conectarea sau verificarea schemei a eșuat.")
 
 
 def _tesseract_check():
@@ -39,16 +37,18 @@ def _tesseract_check():
         if missing:
             return _check("OCR Tesseract", "ERROR", f"Lipsesc limbile: {', '.join(sorted(missing))}.")
         return _check("OCR Tesseract", "OK", f"Disponibil cu {settings.OCR_LANGUAGE}.")
-    except Exception as exc:
-        return _check("OCR Tesseract", "ERROR", f"Indisponibil: {str(exc)[:180]}")
+    except Exception:
+        return _check("OCR Tesseract", "ERROR", "Motorul OCR nu este disponibil.")
 
 
 def _ollama_check():
     if not settings.OLLAMA_ENABLED:
         return _check("Ollama", "WARN", "Dezactivat; rămâne disponibil parserul determinist.")
     try:
-        response = requests.get(f"{settings.OLLAMA_URL.rstrip('/')}/api/tags", timeout=2)
+        response = requests.get(f"{settings.OLLAMA_URL.rstrip('/')}/api/tags", timeout=2, allow_redirects=False)
         response.raise_for_status()
+        if not 200 <= response.status_code < 300:
+            raise ValueError("Unexpected Ollama redirect")
         models = {
             row.get("name") or row.get("model")
             for row in response.json().get("models", [])
@@ -62,31 +62,18 @@ def _ollama_check():
                 f"ollama pull {settings.OLLAMA_MODEL}",
             )
         return _check("Ollama", "OK", f"Model local disponibil: {settings.OLLAMA_MODEL}.")
-    except (requests.RequestException, ValueError) as exc:
-        return _check("Ollama", "WARN", f"Nu răspunde momentan: {str(exc)[:180]}")
+    except (requests.RequestException, ValueError, AttributeError, TypeError):
+        return _check("Ollama", "WARN", "Serviciul local nu răspunde momentan.")
 
 
 def _backup_check():
-    backup_root = Path(settings.BASE_DIR) / "backups"
-    backups = sorted(
-        (path for path in backup_root.glob("pricematch-*") if (path / "manifest.json").is_file()),
-        key=lambda path: path.stat().st_mtime,
-        reverse=True,
-    )
-    if not backups:
-        return _check("Backup", "ERROR", "Nu există niciun backup portabil verificabil.")
-    latest = backups[0]
-    created = datetime.fromtimestamp(latest.stat().st_mtime, tz=timezone.get_current_timezone())
-    age = timezone.now() - created
-    status = "OK" if age.total_seconds() <= 48 * 3600 else "WARN"
-    return _check("Backup", status, f"Ultimul: {latest.name} · acum {max(age.days, 0)} zile.")
+    check = backup_check(timezone.now())
+    return _check(check["title"], check["status"], check["detail"])
 
 
 def _disk_check():
-    usage = shutil.disk_usage(settings.BASE_DIR)
-    free_gb = usage.free / (1024 ** 3)
-    status = "ERROR" if free_gb < 1 else "WARN" if free_gb < 5 else "OK"
-    return _check("Spațiu pe disc", status, f"{free_gb:.1f} GB disponibili.")
+    check = disk_check()
+    return _check(check["title"], check["status"], check["detail"])
 
 
 def _metro_check():

@@ -56,3 +56,52 @@ class DocumentProcessingQueueTests(TestCase):
         self.assertEqual(invoice.status, Invoice.Status.ERROR)
         self.assertIn("Nu s-au găsit", job.error)
         self.assertEqual(invoice.ocr_text, "text fără produse")
+
+    def test_cancel_restores_state_and_rejects_stale_claim(self):
+        from comparator.services.processing_queue import cancel_document_job, claim_next_job, process_claimed_job
+
+        invoice = Invoice.objects.create(supplier=self.supplier, issued_at=date.today(), status=Invoice.Status.REVIEW)
+        job, _ = enqueue_document(invoice, requested_by=self.staff)
+        cancel_document_job(invoice, job.pk)
+        job.refresh_from_db()
+        invoice.refresh_from_db()
+        self.assertEqual(job.status, DocumentProcessingJob.Status.CANCELED)
+        self.assertEqual(invoice.status, Invoice.Status.REVIEW)
+        self.assertIsNone(claim_next_job())
+        self.assertFalse(process_claimed_job(job))
+
+    def test_transient_retry_and_stale_claim_fencing(self):
+        from datetime import timedelta
+        from unittest.mock import patch
+
+        from django.utils import timezone
+
+        from comparator.services.ocr import OCRTemporaryError
+        from comparator.services.processing_queue import claim_next_job, process_claimed_job, recover_stale_jobs
+
+        invoice = Invoice.objects.create(supplier=self.supplier, issued_at=date.today())
+        enqueue_document(invoice)
+        first = claim_next_job()
+        with patch("comparator.services.processing_queue.process_invoice", side_effect=OCRTemporaryError("Timeout")):
+            self.assertFalse(process_claimed_job(first))
+        self.assertIsNone(claim_next_job())
+        DocumentProcessingJob.objects.filter(pk=first.pk).update(available_at=timezone.now())
+        second = claim_next_job()
+        self.assertEqual(second.attempts, 2)
+        DocumentProcessingJob.objects.filter(pk=second.pk).update(started_at=timezone.now() - timedelta(hours=1))
+        self.assertEqual(recover_stale_jobs(), 1)
+        DocumentProcessingJob.objects.filter(pk=first.pk).update(available_at=timezone.now())
+        third = claim_next_job()
+        self.assertFalse(process_claimed_job(second))
+        with patch("comparator.services.processing_queue.process_invoice", side_effect=OCRTemporaryError("Timeout")):
+            self.assertFalse(process_claimed_job(third))
+        third.refresh_from_db()
+        self.assertEqual(third.status, DocumentProcessingJob.Status.ERROR)
+
+    def test_active_job_prevents_manual_line_changes(self):
+        invoice = Invoice.objects.create(supplier=self.supplier, issued_at=date.today())
+        enqueue_document(invoice)
+        self.client.force_login(self.staff)
+        response = self.client.post(f"/app/facturi/{invoice.pk}/linie/adauga/", {"original_name": "Test"})
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(invoice.lines.exists())

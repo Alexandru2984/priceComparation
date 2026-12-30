@@ -6,6 +6,8 @@ from PIL import Image, UnidentifiedImageError
 MAX_DOCUMENT_SIZE = 10 * 1024 * 1024
 MAX_DOCUMENT_TOTAL_SIZE = 50 * 1024 * 1024
 MAX_DOCUMENT_PAGES = 12
+MAX_PDF_PAGES = 25
+MAX_IMAGE_PIXELS = 40_000_000
 MAX_CSV_SIZE = 2 * 1024 * 1024
 MAX_PRICE_LIST_SIZE = 5 * 1024 * 1024
 ALLOWED_IMAGE_FORMATS = {"JPEG", "PNG", "WEBP", "TIFF", "HEIF"}
@@ -39,21 +41,23 @@ def validate_document_upload(upload):
                 import pypdfium2 as pdfium
 
                 document = pdfium.PdfDocument(pdf_data)
-                page_count = len(document)
-                document.close()
+                try:
+                    page_count = len(document)
+                finally:
+                    document.close()
             except Exception as exc:
                 raise ValidationError("Fișierul încărcat nu este un PDF valid.") from exc
-            if not page_count or page_count > 25:
+            if not page_count or page_count > MAX_PDF_PAGES:
                 raise ValidationError("Un PDF poate avea între 1 și 25 de pagini.")
         else:
             try:
                 with Image.open(upload) as image:
                     if image.format not in ALLOWED_IMAGE_FORMATS:
                         raise ValidationError("Formatul imaginii nu este acceptat.")
-                    if image.width * image.height > 40_000_000:
+                    if image.width * image.height > MAX_IMAGE_PIXELS:
                         raise ValidationError("Imaginea depășește limita de 40 megapixeli.")
                     image.verify()
-            except (UnidentifiedImageError, OSError) as exc:
+            except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
                 raise ValidationError("Fișierul încărcat nu este o imagine validă.") from exc
     finally:
         upload.seek(position)

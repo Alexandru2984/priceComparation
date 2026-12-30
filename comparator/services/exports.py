@@ -14,19 +14,25 @@ from openpyxl.utils import get_column_letter
 
 from comparator.models import (
     InventoryItem,
+    InventoryLot,
     Invoice,
     InvoiceLine,
     MetroOffer,
     MetroOfferTier,
     PriceAlert,
     Product,
+    PurchaseOrder,
+    PurchaseOrderLine,
+    PurchaseReceipt,
     ShoppingListItem,
     StockMovement,
+    StocktakeLine,
+    StocktakeSession,
     Supplier,
     SupplierOffer,
 )
 
-from .inventory import inventory_with_balance
+from .inventory import inventory_with_balance, lots_with_balance
 
 CATALOG_HEADERS = [
     "Produs", "Marcă", "EAN", "Categorie", "Unitate bază", "Preț pachet", "Bucăți/pachet",
@@ -284,7 +290,7 @@ def build_complete_data_xlsx(*, start_date=None, end_date=None, include_inactive
         end_date,
     )
     movements = StockMovement.objects.select_related(
-        "inventory_item__product", "invoice_line__invoice", "sale_line", "created_by"
+        "inventory_item__product", "invoice_line__invoice", "sale_line", "created_by", "lot"
     ).order_by("created_at", "id")
     if start_date:
         movements = movements.filter(created_at__date__gte=start_date)
@@ -295,6 +301,17 @@ def build_complete_data_xlsx(*, start_date=None, end_date=None, include_inactive
         shopping_items = shopping_items.filter(shopping_list__created_at__date__lte=end_date)
         alerts = alerts.filter(created_at__date__lte=end_date)
 
+    orders = PurchaseOrder.objects.select_related("supplier")
+    stocktakes = StocktakeSession.objects.select_related("created_by", "completed_by")
+    if not include_inactive:
+        orders = orders.filter(canceled=False)
+        stocktakes = stocktakes.exclude(status=StocktakeSession.Status.CANCELED)
+    if start_date:
+        orders = orders.filter(created_at__date__gte=start_date)
+        stocktakes = stocktakes.filter(created_at__date__gte=start_date)
+    if end_date:
+        orders = orders.filter(created_at__date__lte=end_date)
+        stocktakes = stocktakes.filter(created_at__date__lte=end_date)
     workbook = Workbook(write_only=True)
     exported_at = timezone.localtime()
     interval = f"{start_date or 'început'} – {end_date or 'prezent'}"
@@ -311,8 +328,11 @@ def build_complete_data_xlsx(*, start_date=None, end_date=None, include_inactive
         ("Linii documente", invoice_lines.count()),
         ("Produse în inventar", inventory.count()),
         ("Mișcări de stoc", movements.count()),
+        ("Loturi stoc", InventoryLot.objects.filter(inventory_item__in=inventory).count()),
         ("Articole în liste", shopping_items.count()),
         ("Alerte", alerts.count()),
+        ("Comenzi furnizori", orders.count()),
+        ("Inventare fizice", stocktakes.count()),
         ("Date excluse", "parole, MFA, abonamente push, text OCR, fișiere și căi locale"),
     ]
     _append_streaming_sheet(workbook, "Rezumat", ["Câmp", "Valoare"], summary_rows)
@@ -383,18 +403,29 @@ def build_complete_data_xlsx(*, start_date=None, end_date=None, include_inactive
     _append_streaming_sheet(
         workbook,
         "Inventar",
-        ["Produs", "EAN", "Unitate", "Stoc curent", "Minim", "Țintă", "Sub minim", "Valabilitate zile", "Preț raft", "Cantitate/unitate vândută", "TVA vânzare", "TVA achiziție", "Marjă țintă %", "Pierderi %", "Activ"],
+        ["Produs", "EAN", "Unitate", "Stoc curent", "Minim", "Țintă", "Sub minim", "Valabilitate zile", "Preț raft", "Cantitate/unitate vândută", "TVA vânzare", "TVA achiziție", "Marjă țintă %", "Pierderi %", "Activ", "Aprovizionare zile", "Rezervă zile"],
         (
-            (item.product.name, item.product.ean, item.product.base_unit, item.current_quantity, item.minimum_quantity, item.target_quantity, "Da" if item.is_low else "Nu", item.shelf_life_days, item.retail_price_gross, item.retail_unit_size, item.retail_vat_rate, item.purchase_vat_rate, item.target_margin_percent, item.expected_waste_percent, "Da" if item.active else "Nu")
+            (item.product.name, item.product.ean, item.product.base_unit, item.current_quantity, item.minimum_quantity, item.target_quantity, "Da" if item.is_low else "Nu", item.shelf_life_days, item.retail_price_gross, item.retail_unit_size, item.retail_vat_rate, item.purchase_vat_rate, item.target_margin_percent, item.expected_waste_percent, "Da" if item.active else "Nu", item.lead_time_days, item.safety_stock_days)
             for item in inventory_rows.iterator(chunk_size=2000)
         ),
     )
     _append_streaming_sheet(
         workbook,
-        "Mișcări stoc",
-        ["Data", "Produs", "Modificare", "Unitate", "Motiv", "Document", "Referință vânzare", "Cheie sursă", "Notă", "Utilizator"],
+        "Loturi stoc",
+        ["ID", "Produs", "Lot", "Expiră la", "Cantitate alocată", "Cantitate eliberată", "Rămas", "Unitate", "Creat", "Eliberat la"],
         (
-            (m.created_at, m.inventory_item.product.name, m.quantity_delta, m.inventory_item.product.base_unit, m.get_reason_display(), m.invoice_line.invoice.number if m.invoice_line_id else "", m.sale_line.external_reference if m.sale_line_id else "", m.source_key, m.note, m.created_by.username if m.created_by_id else "")
+            (lot.pk, lot.inventory_item.product.name, lot.code, lot.expires_on, lot.assigned_quantity,
+             lot.released_quantity, lot.remaining_quantity, lot.inventory_item.product.base_unit, lot.created_at, lot.released_at)
+            for lot in lots_with_balance(InventoryLot.objects.filter(inventory_item__in=inventory)
+                                         .select_related("inventory_item__product")).iterator(chunk_size=2000)
+        ),
+    )
+    _append_streaming_sheet(
+        workbook,
+        "Mișcări stoc",
+        ["Data", "Produs", "Modificare", "Unitate", "Motiv", "Document", "Referință vânzare", "Cheie sursă", "Notă", "Utilizator", "ID lot", "Cod lot"],
+        (
+            (m.created_at, m.inventory_item.product.name, m.quantity_delta, m.inventory_item.product.base_unit, m.get_reason_display(), m.invoice_line.invoice.number if m.invoice_line_id else "", m.sale_line.external_reference if m.sale_line_id else "", m.source_key, m.note, m.created_by.username if m.created_by_id else "", m.lot_id, m.lot.code if m.lot_id else "")
             for m in movements.iterator(chunk_size=2000)
         ),
     )
@@ -416,6 +447,29 @@ def build_complete_data_xlsx(*, start_date=None, end_date=None, include_inactive
             for a in alerts.iterator(chunk_size=2000)
         ),
     )
+    _append_streaming_sheet(workbook, "Comenzi furnizori", [
+        "ID", "Furnizor", "ID listă", "Creată", "Trimisă", "Livrare estimată", "Anulată",
+    ], ((order.pk, order.supplier.name, order.shopping_list_id, order.created_at, order.sent_at,
+         order.expected_on, "Da" if order.canceled else "Nu") for order in orders.iterator(chunk_size=2000)))
+    _append_streaming_sheet(workbook, "Articole comandate", [
+        "ID comandă", "Produs", "Unitate", "Cantitate", "Cost estimat cu TVA",
+    ], ((line.order_id, line.product.name, line.product.base_unit, line.quantity, line.estimated_total)
+        for line in PurchaseOrderLine.objects.filter(order__in=orders).select_related("product").iterator(chunk_size=2000)))
+    _append_streaming_sheet(workbook, "Recepții comenzi", [
+        "ID comandă", "ID document", "Număr document", "Data recepției",
+    ], ((receipt.order_id, receipt.invoice_id, receipt.invoice.number, receipt.received_on)
+        for receipt in PurchaseReceipt.objects.filter(order__in=orders).select_related("invoice").iterator(chunk_size=2000)))
+    _append_streaming_sheet(workbook, "Inventare fizice", [
+        "ID", "Denumire", "Status", "Creat", "Creat de", "Închis", "Închis de",
+    ], ((session.pk, session.name, session.get_status_display(), session.created_at,
+         session.created_by.username if session.created_by_id else "", session.completed_at,
+         session.completed_by.username if session.completed_by_id else "")
+        for session in stocktakes.iterator(chunk_size=2000)))
+    _append_streaming_sheet(workbook, "Numărători inventar", [
+        "ID inventar", "Produs", "Unitate", "Stoc la numărare", "Numărat", "Diferență", "Notă", "Numărat la", "ID mișcare",
+    ], ((line.session_id, line.item.product.name, line.item.product.base_unit, line.expected_quantity,
+         line.counted_quantity, line.difference, line.note, line.counted_at, line.movement_id)
+        for line in StocktakeLine.objects.filter(session__in=stocktakes).select_related("item__product").iterator(chunk_size=2000)))
     output = io.BytesIO()
     workbook.save(output)
     return output.getvalue()

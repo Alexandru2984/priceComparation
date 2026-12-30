@@ -42,6 +42,8 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    "pricecompare.middleware.TrustedProxyMiddleware",
+    "pricecompare.middleware.SecurityHeadersMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -54,7 +56,6 @@ MIDDLEWARE = [
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "axes.middleware.AxesMiddleware",
-    "pricecompare.middleware.SecurityHeadersMiddleware",
 ]
 
 ROOT_URLCONF = "pricecompare.urls"
@@ -208,6 +209,20 @@ SUPPLIER_PRICE_MAX_AGE_DAYS = int(os.getenv("SUPPLIER_PRICE_MAX_AGE_DAYS", "90")
 ACTIVITY_LOG_RETENTION_DAYS = int(os.getenv("ACTIVITY_LOG_RETENTION_DAYS", "365"))
 TECHNICAL_DATA_RETENTION_DAYS = int(os.getenv("TECHNICAL_DATA_RETENTION_DAYS", "30"))
 INVOICE_REVISION_LIMIT = int(os.getenv("INVOICE_REVISION_LIMIT", "10"))
+# Operational thresholds can be tuned for the actual backup cadence and worker workload.
+MONITOR_BACKUP_MAX_AGE_HOURS = int(os.getenv("MONITOR_BACKUP_MAX_AGE_HOURS", "48"))
+MONITOR_BACKUP_SUCCESS_FILE = os.getenv("MONITOR_BACKUP_SUCCESS_FILE", "").strip()
+MONITOR_WORKER_IDLE_MINUTES = int(os.getenv("MONITOR_WORKER_IDLE_MINUTES", "3"))
+MONITOR_JOB_STALE_MINUTES = int(os.getenv("MONITOR_JOB_STALE_MINUTES", "30"))
+MONITOR_LOGIN_FAILURE_LIMIT = int(os.getenv("MONITOR_LOGIN_FAILURE_LIMIT", "10"))
+MONITOR_EXPORT_LIMIT = int(os.getenv("MONITOR_EXPORT_LIMIT", "10"))
+MONITOR_NOTIFICATION_REPEAT_HOURS = int(os.getenv("MONITOR_NOTIFICATION_REPEAT_HOURS", "24"))
+for _monitor_name in (
+    "MONITOR_BACKUP_MAX_AGE_HOURS", "MONITOR_WORKER_IDLE_MINUTES", "MONITOR_JOB_STALE_MINUTES",
+    "MONITOR_LOGIN_FAILURE_LIMIT", "MONITOR_EXPORT_LIMIT", "MONITOR_NOTIFICATION_REPEAT_HOURS",
+):
+    if not 1 <= globals()[_monitor_name] <= 10000:
+        raise ImproperlyConfigured(f"{_monitor_name} trebuie să fie întreagă și între 1 și 10000.")
 WEBPUSH_VAPID_PRIVATE_KEY = os.getenv("WEBPUSH_VAPID_PRIVATE_KEY", "")
 WEBPUSH_VAPID_PUBLIC_KEY = os.getenv("WEBPUSH_VAPID_PUBLIC_KEY", "")
 WEBPUSH_VAPID_SUBJECT = os.getenv("WEBPUSH_VAPID_SUBJECT", "mailto:admin@pricematch.local")

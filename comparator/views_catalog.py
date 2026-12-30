@@ -2,21 +2,34 @@ from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Q
 from django.http import Http404, HttpResponse, HttpResponseNotAllowed, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 
-from .forms import PriceAlertForm, ProductForm
-from .models import InventoryItem, InvoiceLine, MetroOffer, PriceAlert, Product, ProductCode
+from .forms import PriceAlertForm, ProductForm, PurchaseQuoteForm, QuoteToListForm
+from .models import (
+    InventoryItem,
+    Invoice,
+    InvoiceLine,
+    MetroOffer,
+    PriceAlert,
+    Product,
+    ProductCode,
+    ShoppingList,
+    ShoppingListItem,
+)
 from .services.barcodes import assign_ean, is_valid_gtin, normalize_barcode
 from .services.exports import build_catalog_csv, build_catalog_xlsx
 from .services.insights import (
     current_metro_offers_prefetch,
+    current_source_options,
     product_history,
     profitability_analysis,
 )
 from .services.inventory import inventory_with_balance
 from .services.invoices import sync_supplier_offer_from_line
+from .services.processing_queue import ensure_document_editable
 
 
 def _page_query(request):
@@ -114,11 +127,16 @@ def catalog_export(request, file_format):
 def product_create(request):
     form = ProductForm(request.POST or None)
     if form.is_valid():
-        product = form.save()
-        if product.ean:
-            assign_ean(product, product.ean)
-        messages.success(request, "Produsul a fost adăugat în catalogul urmărit.")
-        return redirect("comparator:product_list")
+        try:
+            with transaction.atomic():
+                product = form.save()
+                if product.ean:
+                    assign_ean(product, product.ean)
+        except ValidationError as exc:
+            form.add_error("ean", exc)
+        else:
+            messages.success(request, "Produsul a fost adăugat în catalogul urmărit.")
+            return redirect("comparator:product_list")
     return render(request, "comparator/form.html", {"form": form, "title": "Produs urmărit nou"})
 
 
@@ -127,6 +145,38 @@ def product_detail(request, pk):
         Product.objects.prefetch_related("metro_offers__volume_tiers", "supplier_offers"),
         pk=pk,
     )
+    if request.method not in {"GET", "POST"}:
+        return HttpResponseNotAllowed(["GET", "POST"])
+    quote_form = PurchaseQuoteForm(
+        request.POST if request.method == "POST" else {"quantity": request.GET.get("quantity", "1")}
+    )
+    options = []
+    quantity = None
+    if quote_form.is_valid():
+        quantity = quote_form.cleaned_data["quantity"]
+        options = current_source_options(product, quantity)
+    add_form = QuoteToListForm(
+        request.POST if request.method == "POST" else None,
+        initial={"quantity": quantity},
+    )
+    if request.method == "POST":
+        if not product.active:
+            raise PermissionDenied("Produsul este inactiv.")
+        if add_form.is_valid():
+            shopping_list = add_form.cleaned_data["shopping_list"]
+            with transaction.atomic():
+                shopping_list = get_object_or_404(ShoppingList.objects.select_for_update(), pk=shopping_list.pk)
+                if shopping_list.archived:
+                    raise PermissionDenied("Lista este arhivată.")
+                _, created = ShoppingListItem.objects.get_or_create(
+                    shopping_list=shopping_list, product=product,
+                    defaults={"quantity": add_form.cleaned_data["quantity"]},
+                )
+            if created:
+                messages.success(request, "Produsul a fost adăugat în lista de cumpărături.")
+            else:
+                messages.info(request, "Produsul există deja în listă. Poți actualiza cantitatea acolo.")
+            return redirect("comparator:shopping_list_detail", pk=shopping_list.pk)
     history, minimum, maximum = product_history(product)
     inventory = inventory_with_balance(InventoryItem.objects.filter(product=product)).first()
     profitability = profitability_analysis(inventory) if inventory else None
@@ -135,6 +185,12 @@ def product_detail(request, pk):
         "comparator/product_detail.html",
         {
             "product": product,
+            "quote_form": quote_form,
+            "quote_options": options,
+            "quote_best": options[0] if options else None,
+            "quote_saving": options[-1]["total"] - options[0]["total"] if len(options) > 1 else None,
+            "quote_add_form": add_form,
+            "quote_quantity": quantity,
             "history": history,
             "minimum": minimum,
             "maximum": maximum,
@@ -239,9 +295,18 @@ def barcode_assign(request):
                     .first()
                 )
                 if line:
-                    line.ean = code
-                    line.save(update_fields=["ean"])
-                    sync_supplier_offer_from_line(line)
+                    try:
+                        with transaction.atomic():
+                            ensure_document_editable(line.invoice)
+                            invoice = Invoice.objects.select_for_update().get(pk=line.invoice_id)
+                            ensure_document_editable(invoice)
+                            line = InvoiceLine.objects.get(pk=line.pk, matched_product=product)
+                            line.ean = code
+                            line.save(update_fields=["ean"])
+                            sync_supplier_offer_from_line(line)
+                    except (ValidationError, InvoiceLine.DoesNotExist, Invoice.DoesNotExist):
+                        messages.warning(request, "Codul rămâne asociat produsului. Documentul s-a modificat; verifică linia.")
+                        return redirect("comparator:product_detail", pk=product.pk)
                     messages.success(request, "Codul a fost memorat și pentru furnizorul documentului.")
                     return redirect("comparator:invoice_detail", pk=line.invoice_id)
             return redirect("comparator:product_detail", pk=product.pk)

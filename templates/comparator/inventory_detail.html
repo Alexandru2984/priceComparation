@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Stoc {{ item.product.name }} · PriceMatch{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>{{ item.product.name }}</h1><p>{{ item.product.get_base_unit_display }} · evidență de stoc și loturi</p></div><div class="actions"><a class="button" href="{% url 'comparator:inventory_index' %}">Toate stocurile</a><a class="button" href="{% url 'comparator:product_detail' item.product_id %}">Fișa produsului</a>{% if request.user.is_superuser %}<a class="button" href="{% url 'comparator:inventory_item_edit' item.pk %}">Politică stoc</a><a class="button primary" href="{% url 'comparator:stock_movement_create' item.pk %}">Înregistrează mișcare</a>{% endif %}</div></div>
+<section class="stats compact-stats stock-detail-stats">
+  <article><strong>{{ row.current|floatformat:-3 }}</strong><span>{{ item.product.base_unit }} înregistrate</span></article>
+  <article><strong>{{ row.allocated|floatformat:-3 }}</strong><span>alocate în loturi · {{ row.lot_count }} active</span></article>
+  <article class="{% if row.allocation_conflict %}warn{% endif %}"><strong>{{ row.unallocated|floatformat:-3 }}</strong><span>cantitate nealocată</span></article>
+  <article class="{% if row.expired %}warn{% endif %}"><strong>{{ row.expired|floatformat:-3 }}</strong><span>cantitate expirată</span></article>
+  <article><strong>{{ row.expiring|floatformat:-3 }}</strong><span>expiră în următoarele 7 zile</span></article>
+  <article><strong>{% if row.coverage_days != None %}{{ row.coverage_days|floatformat:1 }}{% else %}—{% endif %}</strong><span>zile de acoperire estimată</span></article>
+</section>
+{% if row.allocation_conflict %}<div class="message warning">Alocarea loturilor nu corespunde stocului înregistrat. Verifică mișcările și eliberează alocările greșite înainte de reaprovizionare.</div>{% endif %}
+<section class="panel quote-panel">
+  <div class="panel-head"><div><h2>Aprovizionare</h2><p class="muted">Estimare pe baza ultimelor 30 de zile de mișcări de tip vânzare.</p></div></div>
+  <div class="quality-grid"><span><strong>{% if row.daily_sales != None %}{{ row.daily_sales|floatformat:2 }}{% else %}—{% endif %}</strong> consum zilnic</span><span><strong>{{ item.lead_time_days }} + {{ item.safety_stock_days }}</strong> zile aprovizionare și rezervă</span><span><strong>{{ row.reorder_point|floatformat:-3 }}</strong> prag</span><span><strong>{% if row.required != None %}{{ row.required|floatformat:-3 }}{% else %}—{% endif %}</strong> de comandat</span></div>
+</section>
+<section class="panel table-wrap"><div class="panel-head"><div><h2>Loturi și valabilitate</h2><p class="muted">Loturile alocă stocul existent. Înregistrează ieșirea din lot la vânzare sau pierdere.</p></div></div>
+<table><thead><tr><th>Lot</th><th>Expiră la</th><th>Alocat</th><th>Rămas</th><th>Stare</th><th></th></tr></thead><tbody>
+{% for lot in lots %}<tr><td><strong>{{ lot.code }}</strong><small>înregistrat {{ lot.created_at|date:"d.m.Y" }}</small></td><td>{{ lot.expires_on|date:"d.m.Y" }}</td><td>{{ lot.assigned_quantity|floatformat:-3 }}</td><td>{{ lot.remaining_quantity|floatformat:-3 }} {{ item.product.base_unit }}</td>
+<td>{% if lot.remaining_quantity <= 0 %}<span class="badge processed">Închis</span>{% elif lot.expires_on < today %}<span class="badge error">Expirat</span>{% elif lot.expires_on <= expiry_cutoff %}<span class="badge review">Expiră curând</span>{% else %}<span class="badge processed">Disponibil</span>{% endif %}</td>
+<td class="row-actions">{% if request.user.is_superuser and lot.remaining_quantity > 0 %}<a href="{% url 'comparator:stock_movement_create' item.pk %}?lot={{ lot.pk }}">Înregistrează ieșire</a><form method="post" action="{% url 'comparator:inventory_lot_release' lot.pk %}" data-confirm="Eliberezi cantitatea rămasă din lot? Stocul total nu se modifică.">{% csrf_token %}<button class="link" type="submit">Eliberează alocarea</button></form>{% endif %}</td></tr>
+{% empty %}<tr><td colspan="6" class="empty">Niciun lot înregistrat.</td></tr>{% endfor %}
+</tbody></table></section>
+{% if request.user.is_superuser %}
+<div class="grid two quality-panel">
+  <section class="panel form-panel"><h2>Alocă un lot</h2><p class="muted">Disponibil nealocat: {{ row.unallocated|floatformat:-3 }} {{ item.product.base_unit }}.</p><form method="post" action="{% url 'comparator:inventory_lot_create' item.pk %}">{% csrf_token %}{% include "comparator/partials/form_fields.html" with form=lot_form %}<button class="button primary">Înregistrează lotul</button></form></section>
+  <section class="panel form-panel"><h2>Inventar fizic</h2><p class="muted">Introdu totalul numărat. Aplicația înregistrează diferența în jurnalul de mișcări.</p><form method="post" action="{% url 'comparator:inventory_count_record' item.pk %}">{% csrf_token %}{% include "comparator/partials/form_fields.html" with form=count_form %}<button class="button primary">Confirmă inventarul</button></form></section>
+</div>
+{% endif %}
+<section class="panel table-wrap quality-panel"><div class="panel-head"><h2>Istoric mișcări</h2></div><table><thead><tr><th>Data</th><th>Motiv</th><th>Lot</th><th>Cantitate</th><th>Explicație</th></tr></thead><tbody>{% for movement in page_obj %}<tr><td>{{ movement.created_at|date:"d.m.Y H:i" }}</td><td>{{ movement.get_reason_display }}</td><td>{{ movement.lot.code|default:"—" }}</td><td><strong>{{ movement.quantity_delta|floatformat:-3 }}</strong></td><td>{{ movement.note|default:"—" }}</td></tr>{% empty %}<tr><td colspan="5" class="empty">Nu există mișcări pentru acest produs.</td></tr>{% endfor %}</tbody></table></section>
+{% include "comparator/partials/pagination.html" %}
+{% endblock %}

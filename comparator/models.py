@@ -5,6 +5,7 @@ from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Q, Sum
 from django.db.models.functions import Lower
+from django.utils import timezone
 
 from .catalog import CATEGORY_CHOICES
 from .validators import validate_document_upload
@@ -186,12 +187,17 @@ class Product(models.Model):
         suffix = f" · {self.brand}" if self.brand else ""
         return f"{self.name}{suffix} ({self.base_unit})"
 
-    def current_metro_offer(self, base_quantity=None):
+    def current_metro_offer(self, base_quantity=None, *, minimize_total=False):
+        today = timezone.localdate()
         prefetched = getattr(self, "_prefetched_objects_cache", {}).get("metro_offers")
         if prefetched is None:
-            offers = list(self.metro_offers.filter(active=True))
+            offers = list(self.metro_offers.filter(active=True, valid_from__lte=today))
         else:
-            offers = [offer for offer in prefetched if offer.active]
+            offers = [offer for offer in prefetched if offer.active and offer.valid_from <= today]
+        return self.select_metro_offer(offers, base_quantity, minimize_total=minimize_total)
+
+    @staticmethod
+    def select_metro_offer(offers, base_quantity=None, *, minimize_total=False):
         if not offers:
             return None
         preferred_store = settings.PREFERRED_METRO_STORE.strip()
@@ -200,14 +206,16 @@ class Product(models.Model):
             if preferred_offers:
                 offers = preferred_offers
         latest_date = max(offer.valid_from for offer in offers)
-        return min(
-            (offer for offer in offers if offer.valid_from == latest_date),
-            key=lambda offer: (
-                offer.price_per_base_unit_for_quantity(base_quantity)
-                if base_quantity is not None
-                else offer.price_per_base_unit
-            ),
-        )
+
+        def price(offer):
+            if base_quantity is None:
+                return offer.price_per_base_unit
+            if minimize_total:
+                packages = offer.package_count_for_quantity(base_quantity)
+                return packages * offer.price_for_packages(packages)
+            return offer.price_per_base_unit_for_quantity(base_quantity)
+
+        return min((offer for offer in offers if offer.valid_from == latest_date), key=price)
 
 
 class ProductCode(models.Model):
@@ -632,6 +640,7 @@ class Invoice(models.Model):
     document = models.FileField(
         "imagine sau PDF", upload_to="invoices/%Y/%m/", blank=True, validators=[validate_document_upload]
     )
+    document_sha256 = models.CharField(max_length=64, blank=True, db_index=True)
     ocr_text = models.TextField("text extras / introdus manual", blank=True)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.NEW)
     processing_error = models.TextField(blank=True)
@@ -751,6 +760,7 @@ class DocumentPage(models.Model):
     invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name="pages")
     file = models.FileField("imagine/PDF", upload_to="documents/%Y/%m/", validators=[validate_document_upload])
     page_order = models.PositiveSmallIntegerField("ordine", default=1)
+    content_sha256 = models.CharField(max_length=64, blank=True, db_index=True)
     ocr_text = models.TextField(blank=True)
     ocr_quality_score = models.PositiveSmallIntegerField(
         "calitate OCR",
@@ -799,6 +809,7 @@ class DocumentProcessingJob(models.Model):
         RUNNING = "RUNNING", "Se procesează"
         COMPLETED = "COMPLETED", "Finalizat"
         ERROR = "ERROR", "Eroare"
+        CANCELED = "CANCELED", "Anulat"
 
     invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name="processing_jobs")
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING, db_index=True)
@@ -811,6 +822,9 @@ class DocumentProcessingJob(models.Model):
         related_name="document_processing_jobs",
     )
     attempts = models.PositiveSmallIntegerField(default=0)
+    available_at = models.DateTimeField(default=timezone.now)
+    previous_invoice_status = models.CharField(max_length=12, blank=True)
+    previous_processing_error = models.TextField(blank=True)
     error = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     started_at = models.DateTimeField(null=True, blank=True)
@@ -1021,8 +1035,8 @@ class InvoiceLine(models.Model):
             return None
         return self.matched_product.current_metro_offer(self.total_base_quantity)
 
-    def comparison(self):
-        offer = self.best_metro_offer()
+    def comparison(self, offer=None):
+        offer = offer if offer is not None else self.best_metro_offer()
         if not offer or self.matched_product.base_unit != self.base_unit:
             return None
         invoice_price = self.price_per_base_unit
@@ -1214,6 +1228,12 @@ class InventoryItem(models.Model):
         default=0,
         validators=[MinValueValidator(Decimal("0"))],
     )
+    lead_time_days = models.PositiveSmallIntegerField(
+        "termen de aprovizionare (zile)", default=0, validators=[MaxValueValidator(365)],
+    )
+    safety_stock_days = models.PositiveSmallIntegerField(
+        "rezervă de stoc (zile)", default=0, validators=[MaxValueValidator(365)],
+    )
     shelf_life_days = models.PositiveIntegerField("valabilitate orientativă în zile", null=True, blank=True)
     retail_price_gross = models.DecimalField(
         "preț vânzare cu TVA",
@@ -1268,6 +1288,10 @@ class InventoryItem(models.Model):
         ordering = ["product__name"]
         constraints = [
             models.CheckConstraint(
+                condition=Q(lead_time_days__lte=365, safety_stock_days__lte=365),
+                name="inventory_reorder_days_valid",
+            ),
+            models.CheckConstraint(
                 condition=Q(target_quantity__gte=models.F("minimum_quantity")),
                 name="inventory_target_at_least_minimum",
             ),
@@ -1320,6 +1344,43 @@ class InventoryItem(models.Model):
 
     def __str__(self):
         return f"{self.product.name}: {self.current_quantity} {self.product.base_unit}"
+
+
+class InventoryLot(models.Model):
+    """Allocate already received stock to a known batch without duplicating the ledger."""
+
+    inventory_item = models.ForeignKey(InventoryItem, on_delete=models.CASCADE, related_name="lots")
+    code = models.CharField("cod lot", max_length=80)
+    expires_on = models.DateField("expiră la")
+    assigned_quantity = models.DecimalField(
+        "cantitate alocată", max_digits=14, decimal_places=3,
+        validators=[MinValueValidator(Decimal("0.001"))],
+    )
+    released_quantity = models.DecimalField(max_digits=14, decimal_places=3, default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    released_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["expires_on", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(assigned_quantity__gt=0, released_quantity__gte=0,
+                            released_quantity__lte=models.F("assigned_quantity")),
+                name="inventory_lot_valid_allocation",
+            ),
+        ]
+        indexes = [models.Index(fields=["inventory_item", "expires_on"], name="inventory_lot_expiry")]
+
+    @property
+    def remaining_quantity(self):
+        annotated = getattr(self, "_remaining_quantity", None)
+        if annotated is not None:
+            return annotated
+        movement_total = self.movements.aggregate(total=Sum("quantity_delta"))["total"] or Decimal("0")
+        return self.assigned_quantity - self.released_quantity + movement_total
+
+    def __str__(self):
+        return f"{self.code} · {self.expires_on:%d.%m.%Y}"
 
 
 class SalesImport(models.Model):
@@ -1405,6 +1466,10 @@ class StockMovement(models.Model):
         ADJUSTMENT = "ADJUSTMENT", "Ajustare inventar"
 
     inventory_item = models.ForeignKey(InventoryItem, on_delete=models.CASCADE, related_name="movements")
+    lot = models.ForeignKey(
+        InventoryLot, on_delete=models.PROTECT, null=True, blank=True, related_name="movements",
+        verbose_name="lot",
+    )
     quantity_delta = models.DecimalField("modificare cantitate", max_digits=14, decimal_places=3)
     reason = models.CharField(max_length=12, choices=Reason.choices)
     invoice_line = models.OneToOneField(
@@ -1436,6 +1501,10 @@ class StockMovement(models.Model):
         ordering = ["-created_at", "-id"]
         constraints = [
             models.CheckConstraint(condition=~Q(quantity_delta=0), name="stock_movement_nonzero"),
+            models.CheckConstraint(
+                condition=Q(lot__isnull=True) | Q(quantity_delta__lt=0),
+                name="stock_lot_movement_negative",
+            ),
             models.UniqueConstraint(
                 fields=["source_key"],
                 condition=~Q(source_key=""),
@@ -1445,3 +1514,125 @@ class StockMovement(models.Model):
 
     def __str__(self):
         return f"{self.inventory_item.product.name}: {self.quantity_delta:+}"
+
+
+class OperationalHeartbeat(models.Model):
+    class State(models.TextChoices):
+        IDLE = "IDLE", "Disponibil"
+        RUNNING = "RUNNING", "În lucru"
+        STOPPED = "STOPPED", "Oprit"
+
+    key = models.CharField(max_length=40, primary_key=True)
+    state = models.CharField(max_length=10, choices=State.choices)
+    job_id = models.PositiveBigIntegerField(null=True, blank=True)
+    last_seen_at = models.DateTimeField(default=timezone.now)
+
+    def __str__(self):
+        return f"{self.key}: {self.get_state_display()}"
+
+
+class OperationalIncident(models.Model):
+    class Severity(models.TextChoices):
+        WARN = "WARN", "Avertisment"
+        ERROR = "ERROR", "Eroare"
+
+    code = models.CharField(max_length=50)
+    title = models.CharField(max_length=120)
+    severity = models.CharField(max_length=5, choices=Severity.choices)
+    detail = models.CharField(max_length=300)
+    opened_at = models.DateTimeField(default=timezone.now)
+    last_seen_at = models.DateTimeField(default=timezone.now)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    last_notification_attempt_at = models.DateTimeField(null=True, blank=True)
+    last_notified_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-opened_at", "-pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["code"], condition=Q(resolved_at__isnull=True),
+                                    name="one_open_operational_incident"),
+        ]
+        indexes = [models.Index(fields=["resolved_at", "severity"], name="operational_open_severity")]
+
+    def __str__(self):
+        return self.title
+
+
+class PurchaseOrder(models.Model):
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name="purchase_orders")
+    shopping_list = models.ForeignKey(ShoppingList, on_delete=models.SET_NULL, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    expected_on = models.DateField(null=True, blank=True)
+    canceled = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+
+    def __str__(self):
+        return f"Comanda #{self.pk} · {self.supplier}"
+
+
+class PurchaseOrderLine(models.Model):
+    order = models.ForeignKey(PurchaseOrder, on_delete=models.CASCADE, related_name="lines")
+    product = models.ForeignKey(Product, on_delete=models.PROTECT)
+    quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    estimated_total = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+
+    class Meta:
+        ordering = ["product__name", "pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["order", "product"], name="unique_purchase_order_product"),
+            models.CheckConstraint(condition=Q(quantity__gt=0), name="purchase_order_positive_quantity"),
+            models.CheckConstraint(condition=Q(estimated_total__gte=0), name="purchase_order_nonnegative_total"),
+        ]
+
+
+class PurchaseReceipt(models.Model):
+    order = models.ForeignKey(PurchaseOrder, on_delete=models.CASCADE, related_name="receipts")
+    invoice = models.OneToOneField(Invoice, on_delete=models.CASCADE, related_name="purchase_receipt")
+    received_on = models.DateField(default=timezone.localdate)
+
+    class Meta:
+        ordering = ["received_on", "pk"]
+
+
+class StocktakeSession(models.Model):
+    class Status(models.TextChoices):
+        OPEN = "OPEN", "În numărare"
+        COMPLETED = "COMPLETED", "Aplicat"
+        CANCELED = "CANCELED", "Anulat"
+
+    name = models.CharField(max_length=180)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.OPEN, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="stocktakes")
+    completed_at = models.DateTimeField(null=True, blank=True)
+    completed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="closed_stocktakes")
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+
+    def __str__(self):
+        return self.name
+
+
+class StocktakeLine(models.Model):
+    session = models.ForeignKey(StocktakeSession, on_delete=models.CASCADE, related_name="lines")
+    item = models.ForeignKey(InventoryItem, on_delete=models.PROTECT, related_name="stocktake_lines")
+    expected_quantity = models.DecimalField(max_digits=18, decimal_places=3)
+    counted_quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    counted_at = models.DateTimeField(auto_now=True)
+    note = models.CharField(max_length=180, blank=True)
+    movement = models.OneToOneField(StockMovement, on_delete=models.PROTECT, null=True, blank=True, related_name="stocktake_line")
+
+    class Meta:
+        ordering = ["item__product__name", "pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["session", "item"], name="unique_stocktake_item"),
+            models.CheckConstraint(condition=Q(counted_quantity__gte=0), name="stocktake_count_nonnegative"),
+        ]
+
+    @property
+    def difference(self):
+        return self.counted_quantity - self.expected_quantity

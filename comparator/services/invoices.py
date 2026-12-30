@@ -2,7 +2,8 @@ import logging
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import F
+from django.db.models import DecimalField, F, Sum, Value
+from django.db.models.functions import Abs, Coalesce, Greatest, Round
 
 from comparator.models import (
     BaseUnit,
@@ -15,7 +16,7 @@ from comparator.models import (
     SupplierOffer,
 )
 
-from .inventory import sync_stock_from_line
+from .inventory import lock_invoice_inventory, sync_stock_from_line
 from .matching import apply_match
 from .ocr import extract_text_result, merge_ocr_pages
 from .parser import parse_invoice_text
@@ -33,6 +34,25 @@ LINE_DECIMAL_FIELDS = (
     "discount_gross",
     "deposit_gross",
 )
+
+
+def unreconciled_invoices(queryset):
+    """Apply the document-total tolerance to the same arithmetic as Invoice."""
+    money = DecimalField(max_digits=30, decimal_places=5)
+    zero = Value(Decimal("0"), output_field=money)
+    line_total = Coalesce(
+        F("lines__line_total_gross"), F("lines__quantity") * F("lines__unit_price_gross"), output_field=money,
+    )
+    merchandise = Greatest(line_total - F("lines__discount_gross") - F("lines__deposit_gross"), zero, output_field=money)
+    calculated = Greatest(
+        Coalesce(Sum(merchandise), zero, output_field=money)
+        + Coalesce(Sum("lines__deposit_gross"), zero, output_field=money)
+        + F("transport_gross") - F("document_discount_gross"),
+        zero, output_field=money,
+    )
+    return queryset.filter(document_total_gross__isnull=False).annotate(
+        total_difference=Round(Abs(calculated - F("document_total_gross")), precision=5),
+    ).filter(total_difference__gt=Decimal("0.05"))
 
 
 def prime_invoice_merchandise_totals(lines):
@@ -112,6 +132,7 @@ def reconcile_derived_metro_offer(invoice, product_id):
         .filter(
             matched_product_id=product_id,
             needs_review=False,
+            base_unit=F("matched_product__base_unit"),
         )
         .first()
     )
@@ -165,6 +186,7 @@ def process_invoice(invoice, force_ocr=False, created_by=None):
         details = f" Ollama: {parser_warning}" if parser_warning else ""
         raise ValueError(f"Nu s-au găsit linii de produse. Poți introduce liniile manual.{details}")
 
+    lock_invoice_inventory(invoice)
     delete_derived_metro_offers(invoice)
     invoice.lines.all().delete()
     for data in products:
@@ -190,7 +212,10 @@ def process_invoice(invoice, force_ocr=False, created_by=None):
 
 
 def sync_metro_offer_from_line(line):
-    if not line.invoice.supplier.is_metro or line.needs_review or not line.matched_product_id:
+    if (
+        not line.invoice.supplier.is_metro or line.needs_review or not line.matched_product_id
+        or line.base_unit != line.matched_product.base_unit
+    ):
         return None
     source = metro_offer_source_for_invoice(line.invoice)
     offer, _ = MetroOffer.objects.update_or_create(
@@ -212,6 +237,7 @@ def delete_invoice_line(line):
     invoice = line.invoice
     product_id = line.matched_product_id
     was_metro = invoice.supplier.is_metro
+    lock_invoice_inventory(invoice)
     line.delete()
     if was_metro and product_id:
         reconcile_derived_metro_offer(invoice, product_id)
@@ -240,6 +266,7 @@ def delete_invoice(invoice):
                 logger.exception("Could not remove stored invoice file %s", name)
 
     with transaction.atomic():
+        lock_invoice_inventory(invoice)
         delete_derived_metro_offers(invoice)
         invoice.delete()
         transaction.on_commit(remove_stored_files)
@@ -252,25 +279,25 @@ def restore_invoice_revision(revision, created_by=None):
     if snapshot.get("version") != 1 or not isinstance(snapshot.get("lines"), list):
         raise ValueError("Versiunea salvată nu are un format recunoscut.")
     create_invoice_revision(invoice, InvoiceRevision.Reason.RESTORE, created_by=created_by, include_empty=True)
+    product_ids = {item.get("matched_product_id") for item in snapshot["lines"] if item.get("matched_product_id")}
+    lock_invoice_inventory(invoice, product_ids)
     delete_derived_metro_offers(invoice)
     invoice.lines.all().delete()
-
-    product_ids = {item.get("matched_product_id") for item in snapshot["lines"] if item.get("matched_product_id")}
-    existing_product_ids = set(Product.objects.filter(pk__in=product_ids).values_list("pk", flat=True))
+    existing_products = dict(Product.objects.filter(pk__in=product_ids).values_list("pk", "base_unit"))
     restored_lines = []
     for item in snapshot["lines"]:
         base_unit = item.get("base_unit")
         if base_unit not in BaseUnit.values:
             raise ValueError("Versiunea conține o unitate de măsură invalidă.")
         product_id = item.get("matched_product_id")
-        product_exists = not product_id or product_id in existing_product_ids
+        product_exists = not product_id or product_id in existing_products
         line = InvoiceLine.objects.create(
             invoice=invoice,
             original_name=str(item.get("original_name", ""))[:240],
             ean=str(item.get("ean", ""))[:80],
             base_unit=base_unit,
             line_total_gross=(Decimal(item["line_total_gross"]) if item.get("line_total_gross") is not None else None),
-            matched_product_id=product_id if product_id in existing_product_ids else None,
+            matched_product_id=product_id if product_id in existing_products else None,
             match_score=int(item.get("match_score", 0)) if product_exists else 0,
             match_gap=int(item.get("match_gap", 0)) if product_exists else 0,
             match_method=(
@@ -280,7 +307,7 @@ def restore_invoice_revision(revision, created_by=None):
             ),
             match_candidates=item.get("match_candidates", []) if product_exists else [],
             match_corrected=bool(item.get("match_corrected", False)) if product_exists else False,
-            needs_review=bool(item.get("needs_review", True)) or not product_exists,
+            needs_review=bool(item.get("needs_review", True)) or existing_products.get(product_id) != base_unit,
             **{field: Decimal(str(item[field])) for field in LINE_DECIMAL_FIELDS},
         )
         restored_lines.append(line)
@@ -302,7 +329,7 @@ def restore_invoice_revision(revision, created_by=None):
 
 
 def sync_supplier_offer_from_line(line):
-    if line.needs_review or not line.matched_product_id:
+    if line.needs_review or not line.matched_product_id or line.base_unit != line.matched_product.base_unit:
         SupplierOffer.objects.filter(invoice_line=line).delete()
         return None
     offer, _ = SupplierOffer.objects.update_or_create(

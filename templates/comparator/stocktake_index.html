@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Inventar fizic · PriceMatch{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Inventar fizic</h1><p>Numără produsele de pe telefon și confirmă diferențele înainte de ajustarea stocului.</p></div><a class="button" href="{% url 'comparator:inventory_index' %}">Vezi stocul</a></div>
+<section class="panel form-panel wide"><h2>Inventar nou</h2><form method="post">{% csrf_token %}{% include "comparator/partials/form_fields.html" %}<button class="button primary">Începe numărătoarea</button></form></section>
+<section class="panel list">{% for session in sessions %}<a class="list-row" href="{% url 'comparator:stocktake_detail' session.pk %}"><div><strong>{{ session.name }}</strong><small>{{ session.created_at|date:"d.m.Y H:i" }} · {{ session.line_count }} produse</small></div><span class="badge">{{ session.get_status_display }}</span></a>{% empty %}<p class="empty">Niciun inventar înregistrat.</p>{% endfor %}</section>
+{% include "comparator/partials/pagination.html" %}
+{% endblock %}

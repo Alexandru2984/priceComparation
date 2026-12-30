@@ -1,7 +1,6 @@
 import io
 import re
 import unicodedata
-import zipfile
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -12,9 +11,7 @@ from django.utils import timezone
 from comparator.models import BaseUnit, Invoice, InvoiceLine, SupplierPriceImport
 
 from .matching import apply_match, suggest_product
-
-MAX_ROWS = 5000
-MAX_XLSX_UNCOMPRESSED = 50 * 1024 * 1024
+from .spreadsheets import MAX_COLUMNS, MAX_ROWS, validate_xlsx_archive
 
 COLUMN_ALIASES = {
     "name": {"produs", "denumire", "nume", "product", "description", "descriere", "articol"},
@@ -86,13 +83,19 @@ def _read_table(upload):
     extension = Path(upload.name).suffix.lower()
     data = upload.read()
     if extension == ".xlsx":
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            if sum(item.file_size for item in archive.infolist()) > MAX_XLSX_UNCOMPRESSED:
-                raise ValueError("Fișierul XLSX se extinde la peste 50 MB și a fost refuzat.")
-        return pd.read_excel(io.BytesIO(data), dtype=str).head(MAX_ROWS + 1)
+        validate_xlsx_archive(data)
+        try:
+            frame = pd.read_excel(io.BytesIO(data), dtype=str, nrows=MAX_ROWS + 1)
+        except (KeyError, OSError, TypeError) as exc:
+            raise ValueError("Fișierul XLSX nu este valid.") from exc
+        if len(frame) > MAX_ROWS:
+            raise ValueError(f"Fișierul poate avea maximum {MAX_ROWS} rânduri.")
+        if len(frame.columns) > MAX_COLUMNS:
+            raise ValueError(f"Fișierul poate avea maximum {MAX_COLUMNS} coloane.")
+        return frame
     for encoding in ("utf-8-sig", "cp1250", "latin1"):
         try:
-            return pd.read_csv(
+            frame = pd.read_csv(
                 io.BytesIO(data),
                 dtype=str,
                 sep=None,
@@ -100,6 +103,11 @@ def _read_table(upload):
                 encoding=encoding,
                 nrows=MAX_ROWS + 1,
             )
+            if len(frame) > MAX_ROWS:
+                raise ValueError(f"Fișierul poate avea maximum {MAX_ROWS} rânduri.")
+            if len(frame.columns) > MAX_COLUMNS:
+                raise ValueError(f"Fișierul poate avea maximum {MAX_COLUMNS} coloane.")
+            return frame
         except UnicodeDecodeError:
             continue
     raise ValueError("Codarea fișierului CSV nu a putut fi recunoscută.")
@@ -107,8 +115,6 @@ def _read_table(upload):
 
 def parse_supplier_price_list(upload, supplier):
     frame = _read_table(upload)
-    if len(frame) > MAX_ROWS:
-        raise ValueError(f"Lista poate avea maximum {MAX_ROWS} rânduri.")
     mapping = _column_mapping(frame.columns)
     if "name" not in mapping or "price" not in mapping:
         columns = ", ".join(str(column) for column in frame.columns[:20])

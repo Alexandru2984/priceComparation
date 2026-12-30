@@ -9,7 +9,7 @@ from django.core.management import call_command
 from django.test import TestCase
 from openpyxl import load_workbook
 
-from comparator.models import InventoryItem, MetroOffer, Product, StockMovement
+from comparator.models import InventoryItem, Invoice, InvoiceLine, MetroOffer, Product, StockMovement, Supplier
 from comparator.services.weekly_reports import build_weekly_report, build_weekly_report_xlsx
 
 
@@ -42,6 +42,31 @@ class WeeklyReportTests(TestCase):
             valid_from=date(2026, 8, 20),
             source="METRO Târgoviște Punct",
         )
+
+    def test_financial_report_excludes_price_lists_and_allocates_all_document_lines(self):
+        supplier = Supplier.objects.create(name="Furnizor raport")
+        issued = date(2026, 8, 24)
+        invoice = Invoice.objects.create(supplier=supplier, issued_at=issued, transport_gross=20)
+        InvoiceLine.objects.create(
+            invoice=invoice, original_name="Apă", quantity=1, base_unit="L", unit_size=2,
+            unit_price_gross=10, matched_product=self.product, needs_review=False,
+        )
+        InvoiceLine.objects.create(
+            invoice=invoice, original_name="Necunoscut", quantity=1, base_unit="BUC",
+            unit_price_gross=10, needs_review=True,
+        )
+        price_list = Invoice.objects.create(
+            supplier=supplier, issued_at=issued, document_type=Invoice.DocumentType.PRICE_LIST,
+        )
+        InvoiceLine.objects.create(
+            invoice=price_list, original_name="Apă listă", quantity=1, base_unit="L",
+            unit_size=2, unit_price_gross=120, matched_product=self.product, needs_review=False,
+        )
+        report = build_weekly_report(date(2026, 8, 26))
+        self.assertEqual(report["document_count"], 1)
+        self.assertEqual(report["purchase_total"], Decimal("40"))
+        self.assertEqual(len(report["comparison_rows"]), 1)
+        self.assertEqual(report["extra_cost"], Decimal("16"))
 
     def test_report_recommends_low_stock_and_builds_excel(self):
         report = build_weekly_report(date(2026, 8, 26))

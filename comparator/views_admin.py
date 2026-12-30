@@ -1,13 +1,15 @@
+from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db.models import Q
-from django.http import HttpResponse
-from django.shortcuts import render
+from django.http import HttpResponse, HttpResponseNotAllowed
+from django.shortcuts import redirect, render
 from django.utils import timezone
 
 from .forms import DataExportForm
 from .models import ActivityLog, InventoryItem, Invoice, Product, Supplier
 from .services.exports import build_complete_data_xlsx, complete_export_generation_slot
 from .services.health import system_readiness
+from .services.monitoring import record_monitoring
 from .services.operations import operation_summary
 
 
@@ -104,3 +106,12 @@ def operations(request):
         "comparator/operations.html",
         {"summary": operation_summary()},
     )
+
+
+def operations_check(request):
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    checks = record_monitoring()
+    issues = sum(check["status"] != "OK" for check in checks)
+    messages.success(request, f"Verificare finalizată. {issues} semnale operaționale.")
+    return redirect("comparator:operations")
