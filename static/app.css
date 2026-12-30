@@ -212,3 +212,25 @@ progress { display: block; width: 100%; height: 7px; margin-top: 10px; accent-co
         grid-column: 1 / -1;
     }
 }
+
+.daily-groups {
+    align-items: start;
+}
+.daily-card {
+    border-top: 3px solid var(--green);
+}
+.daily-card.daily-urgent {
+    border-top-color: #b0443c;
+}
+.daily-card.daily-work {
+    border-top-color: #c28a24;
+}
+.daily-card .list-row {
+    text-decoration: none;
+    color: inherit;
+    min-height: 48px;
+}
+.daily-card .list-row:hover,
+.daily-card .list-row:focus-visible {
+    background: var(--green2);
+}

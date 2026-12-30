@@ -2,7 +2,8 @@ import logging
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import F
+from django.db.models import DecimalField, F, Sum, Value
+from django.db.models.functions import Abs, Coalesce, Greatest, Round
 
 from comparator.models import (
     BaseUnit,
@@ -33,6 +34,25 @@ LINE_DECIMAL_FIELDS = (
     "discount_gross",
     "deposit_gross",
 )
+
+
+def unreconciled_invoices(queryset):
+    """Apply the document-total tolerance to the same arithmetic as Invoice."""
+    money = DecimalField(max_digits=30, decimal_places=5)
+    zero = Value(Decimal("0"), output_field=money)
+    line_total = Coalesce(
+        F("lines__line_total_gross"), F("lines__quantity") * F("lines__unit_price_gross"), output_field=money,
+    )
+    merchandise = Greatest(line_total - F("lines__discount_gross") - F("lines__deposit_gross"), zero, output_field=money)
+    calculated = Greatest(
+        Coalesce(Sum(merchandise), zero, output_field=money)
+        + Coalesce(Sum("lines__deposit_gross"), zero, output_field=money)
+        + F("transport_gross") - F("document_discount_gross"),
+        zero, output_field=money,
+    )
+    return queryset.filter(document_total_gross__isnull=False).annotate(
+        total_difference=Round(Abs(calculated - F("document_total_gross")), precision=5),
+    ).filter(total_difference__gt=Decimal("0.05"))
 
 
 def prime_invoice_merchandise_totals(lines):

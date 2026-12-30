@@ -6,8 +6,9 @@
   <input type="search" name="q" value="{{ query }}" placeholder="Furnizor sau număr document">
   <select name="type"><option value="">Toate tipurile</option>{% for value, label in type_choices %}<option value="{{ value }}" {% if selected_type == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
   <select name="status"><option value="">Toate statusurile</option>{% for value, label in status_choices %}<option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+  <label><input type="checkbox" name="reconciliation" value="unbalanced"{% if unbalanced %} checked{% endif %}> Total nealiniat</label>
   <button class="button">Filtrează</button>
-  {% if query or selected_type or selected_status %}<a class="button" href="{% url 'comparator:invoice_list' %}">Resetează</a>{% endif %}
+  {% if query or selected_type or selected_status or unbalanced %}<a class="button" href="{% url 'comparator:invoice_list' %}">Resetează</a>{% endif %}
 </form>
 <section class="panel table-wrap">
   <table><thead><tr><th>Furnizor</th><th>Tip</th><th>Document</th><th>Data</th><th>Produse</th><th>Total</th><th>Status</th><th></th></tr></thead>

@@ -20,6 +20,7 @@
       <button class="button small nav-toggle" type="button" aria-expanded="false" aria-controls="workspace-nav" data-nav-toggle>Meniu <span aria-hidden="true">☰</span></button>
       <nav class="site-nav" id="workspace-nav" aria-label="Navigare principală">
         <a href="{% url 'comparator:dashboard' %}"{% if request.resolver_match.url_name == 'dashboard' %} aria-current="page"{% endif %}>Panou</a>
+        <a href="{% url 'comparator:daily_board' %}"{% if request.resolver_match.url_name == "daily_board" %} aria-current="page"{% endif %}>Azi</a>
         <details class="nav-group"><summary>Documente</summary><div class="nav-links">
           <a href="{% url 'comparator:invoice_list' %}">Toate documentele</a>
           <a href="{% url 'comparator:document_inbox' %}">Inbox documente</a>

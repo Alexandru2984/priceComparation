@@ -8,7 +8,8 @@
     <p>Încarcă facturile, compară pe kilogram, litru sau bucată și verifică doar potrivirile incerte.</p>
   </div>
   <div class="actions">
-    <a class="button primary" href="{% url 'comparator:invoice_create' %}">Adaugă factură sau bon</a>
+    <a class="button primary" href="{% url 'comparator:daily_board' %}">Activitățile de azi</a>
+    <a class="button" href="{% url 'comparator:invoice_create' %}">Adaugă factură sau bon</a>
     {% if request.user.is_superuser %}<a class="button" href="{% url 'comparator:metro_offer_create' %}">Adaugă preț METRO</a>{% endif %}
     <a class="button" href="{% url 'comparator:readiness' %}">Verifică sistemul</a>
   </div>

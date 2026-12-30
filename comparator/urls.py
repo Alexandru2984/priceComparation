@@ -5,6 +5,7 @@ from . import (
     views_admin,
     views_catalog,
     views_commercial,
+    views_daily,
     views_documents,
     views_inventory,
     views_metro,
@@ -21,6 +22,7 @@ app_name = "comparator"
 
 urlpatterns = [
     path("", staff_member_required(views.dashboard), name="dashboard"),
+    path("azi/", staff_member_required(views_daily.daily_board), name="daily_board"),
     path("jurnal/", app_admin_required(views_admin.activity_log), name="activity_log"),
     path("exporturi/", app_admin_required(views_admin.data_export_index), name="data_export_index"),
     path(

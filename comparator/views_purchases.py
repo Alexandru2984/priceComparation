@@ -8,7 +8,13 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from .models import Invoice, PurchaseOrder, ShoppingList, Supplier
-from .services.purchases import create_purchase_order, link_receipt, order_progress, remaining_list_items
+from .services.purchases import (
+    create_purchase_order,
+    delivery_progress,
+    link_receipt,
+    order_progress,
+    remaining_list_items,
+)
 
 
 class OrderReceiptForm(forms.Form):
@@ -24,9 +30,20 @@ class OrderReceiptForm(forms.Form):
 
 
 def order_index(request):
-    page = Paginator(PurchaseOrder.objects.select_related("supplier", "shopping_list"), 25).get_page(request.GET.get("page"))
+    status = request.GET.get("status", "")
+    orders = PurchaseOrder.objects.select_related("supplier", "shopping_list")
+    if status == "draft":
+        orders = orders.filter(canceled=False, sent_at__isnull=True)
+    elif status in {"overdue", "incoming"}:
+        deliveries = delivery_progress(orders.filter(canceled=False, sent_at__isnull=False))
+        orders = orders.filter(pk__in=[
+            row["order"].pk for row in deliveries
+            if not row["completed_on"] and row["overdue"] == (status == "overdue")
+        ])
+    page = Paginator(orders, 25).get_page(request.GET.get("page"))
     return render(request, "comparator/purchase_orders.html", {
         "page_obj": page, "orders": [order_progress(order) for order in page],
+        "status": status, "page_query": f"status={status}" if status in {"draft", "overdue", "incoming"} else "",
     })
 
 

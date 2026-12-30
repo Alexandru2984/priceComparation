@@ -41,6 +41,7 @@ from .services.invoices import (
     restore_invoice_revision,
     sync_metro_offer_from_line,
     sync_supplier_offer_from_line,
+    unreconciled_invoices,
 )
 from .services.matching import apply_match
 from .services.processing_queue import cancel_document_job, enqueue_document, ensure_document_editable
@@ -93,6 +94,9 @@ def invoice_list(request):
         invoices = invoices.filter(document_type=selected_type)
     else:
         selected_type = ""
+    unbalanced = request.GET.get("reconciliation") == "unbalanced"
+    if unbalanced:
+        invoices = unreconciled_invoices(invoices)
     invoices = invoices.order_by("-issued_at", "-created_at")
     page_obj = Paginator(invoices, 100).get_page(request.GET.get("page"))
     for invoice in page_obj.object_list:
@@ -111,6 +115,7 @@ def invoice_list(request):
             "query": query,
             "selected_status": selected_status,
             "selected_type": selected_type,
+            "unbalanced": unbalanced,
             "status_choices": Invoice.Status.choices,
             "type_choices": Invoice.DocumentType.choices,
         },
